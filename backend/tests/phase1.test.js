@@ -1,27 +1,43 @@
 const { beforeEach, test } = require("node:test");
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const bcrypt = require("bcryptjs");
 const request = require("supertest");
 const { createApp } = require("../app");
 
 let api;
+let adminPassword;
 
-beforeEach(() => {
-  api = request(createApp());
+beforeEach(async () => {
+  const app = createApp();
+  api = request(app);
+  adminPassword = crypto.randomBytes(24).toString("base64url");
+  app.locals.repository.updateUser("ADM-001", {
+    passwordHash: await bcrypt.hash(adminPassword, 10),
+    active: true
+  });
 });
 
-async function login(path, email, password) {
-  const response = await api.post(`/api/auth/${path}`).send({ email, password });
+async function login(path, identifier, password) {
+  const credentials = path === "admin/login"
+    ? { username: identifier, password }
+    : { email: identifier, password };
+  const response = await api.post(`/api/auth/${path}`).send(credentials);
   assert.equal(response.status, 200);
   return response.body.data.token;
+}
+
+async function loginAdmin() {
+  return login("admin/login", "LOCAL-TEST-ADMIN", adminPassword);
 }
 
 async function makeDeliveredOrder(customerToken) {
   const created = await api.post("/api/customers/orders")
     .set("Authorization", `Bearer ${customerToken}`)
-    .send({ items: [{ menuItemId: "FOOD-015", quantity: 1 }], deliveryAddress: "1 Market Street", paymentMethod: "Cash" });
+    .send({ idempotencyKey: crypto.randomUUID(), items: [{ menuItemId: "FOOD-015", quantity: 1 }], deliveryAddress: "1 Market Street", paymentMethod: "Cash" });
   assert.equal(created.status, 201);
   const orderId = created.body.data.id;
-  const adminToken = await login("admin/login", "admin@quickbite.test", "QuickBiteAdmin123");
+  const adminToken = await loginAdmin();
   assert.equal((await api.patch(`/api/admin/orders/${orderId}/status`)
     .set("Authorization", `Bearer ${adminToken}`).send({ status: "Confirmed" })).status, 200);
   assert.equal((await api.post(`/api/admin/orders/${orderId}/assign`)
@@ -39,7 +55,7 @@ test("customer feedback is authenticated, order-owned, delivered-only, and CRUD"
   const customerToken = await login("customer/login", "olivia.bennett@email.test", "CustomerDemo123");
   const orderResponse = await api.post("/api/customers/orders")
     .set("Authorization", `Bearer ${customerToken}`)
-    .send({ items: [{ menuItemId: "FOOD-015", quantity: 1 }], deliveryAddress: "1 Market Street" });
+    .send({ idempotencyKey: crypto.randomUUID(), items: [{ menuItemId: "FOOD-015", quantity: 1 }], deliveryAddress: "1 Market Street" });
   const orderId = orderResponse.body.data.id;
 
   assert.equal((await api.get("/api/customers/feedback")).status, 401);
@@ -90,7 +106,7 @@ test("customer feedback is authenticated, order-owned, delivered-only, and CRUD"
 });
 
 test("employee profile PATCH accepts partial fields but still rejects invalid or unauthorized updates", async () => {
-  const adminToken = await login("admin/login", "admin@quickbite.test", "QuickBiteAdmin123");
+  const adminToken = await loginAdmin();
   const employee = await api.post("/api/admin/employees").set("Authorization", `Bearer ${adminToken}`).send({
     name: "Patch Employee", email: "patch.employee@email.test", phone: "+14155550188",
     jobTitle: "Barista", password: "EmployeeDemo123"
@@ -109,7 +125,7 @@ test("employee profile PATCH accepts partial fields but still rejects invalid or
 });
 
 test("employee shifts and attendance provide authenticated CRUD with employee scoping", async () => {
-  const adminToken = await login("admin/login", "admin@quickbite.test", "QuickBiteAdmin123");
+  const adminToken = await loginAdmin();
   const employeeResponse = await api.post("/api/admin/employees").set("Authorization", `Bearer ${adminToken}`).send({
     name: "Workforce Employee", email: "workforce.employee@email.test", phone: "+14155550187",
     jobTitle: "Barista", password: "EmployeeDemo123"
@@ -159,7 +175,7 @@ test("employee shifts and attendance provide authenticated CRUD with employee sc
   assert.equal((await api.delete(`/api/admin/employees/${employeeId}/attendance/${attendanceId}`)
     .set("Authorization", `Bearer ${adminToken}`)).status, 204);
 
-  const managerToken = await login("admin/login", "chloe.n@email.test", "ManagerDemo123");
+  const managerToken = await login("admin/login", "CHLOE.N", "ManagerDemo123");
   assert.equal((await api.get(`/api/admin/employees/${employeeId}/shifts`)
     .set("Authorization", `Bearer ${managerToken}`)).status, 403);
 });

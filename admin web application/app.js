@@ -3,12 +3,13 @@
 
   const STORAGE_KEY = "quickbite-admin-demo-v1";
   const API_BASE_URL = document.querySelector('meta[name="quickbite-api-base-url"]')?.content.trim().replace(/\/+$/, "") || "";
+  const { getOrderAmounts, mapOrder, ORDER_STATUSES, adminStatusOptions, removeDemoOrderNotifications, salesReportRows, summarizeOrders } = window.QuickBiteAdminOrders;
   const dateString = (offset = 0) => {
     const date = new Date();
     date.setDate(date.getDate() + offset);
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
   };
-  const activeOrder = (order) => !["Delivered", "Cancelled"].includes(order.status);
+  const activeOrder = (order) => !["Delivered", "Rejected", "Cancelled"].includes(order.status);
   const roleDefinitions = [
     { name: "Super Admin", description: "Full demo access to every portal area.", permissions: ["Dashboard", "Orders", "Customers", "Riders", "Employees", "Menu", "Inventory", "Reports", "Notifications"] },
     { name: "Manager", description: "Day-to-day operations, menu and business reporting.", permissions: ["Dashboard", "Orders", "Customers", "Riders", "Menu", "Inventory", "Reports", "Notifications"] },
@@ -59,18 +60,9 @@
       { id: "ING-016", name: "Chicken breast", category: "Meat & poultry", unit: "kg", quantity: 0, minimum: 6, supplier: "Oak Farms", updated: "Mar 7" },
       { id: "ING-015", name: "Quinoa", category: "Pantry", unit: "kg", quantity: 14, minimum: 5, supplier: "Harvest Pantry", updated: "Mar 6" }
     ],
-    orders: [
-      { id: "QB-2841", customerId: "CUS-1042", customer: "Olivia Bennett", items: [{ name: "Garden Avocado Bowl", quantity: 1, price: 14.5 }, { name: "Iced Matcha Latte", quantity: 1, price: 6 }], total: 20.5, status: "Preparing", riderId: "", time: "11:42 AM", date: dateString(), payment: "Paid" },
-      { id: "QB-2840", customerId: "CUS-1041", customer: "Noah Williams", items: [{ name: "Classic Smash Burger", quantity: 2, price: 16 }, { name: "Berry Cheesecake", quantity: 1, price: 8.5 }], total: 40.5, status: "On delivery", riderId: "RID-207", time: "11:28 AM", date: dateString(), payment: "Paid" },
-      { id: "QB-2839", customerId: "CUS-1040", customer: "Ava Thompson", items: [{ name: "Truffle Mushroom Pasta", quantity: 1, price: 18.5 }], total: 18.5, status: "Delivered", riderId: "RID-208", time: "11:10 AM", date: dateString(), payment: "Paid" },
-      { id: "QB-2838", customerId: "CUS-1039", customer: "Liam Chen", items: [{ name: "Crispy Chicken Wrap", quantity: 2, price: 13 }], total: 26.0, status: "New", riderId: "", time: "10:54 AM", date: dateString(), payment: "Paid" },
-      { id: "QB-2837", customerId: "CUS-1038", customer: "Mia Robinson", items: [{ name: "Garden Avocado Bowl", quantity: 1, price: 14.5 }, { name: "Berry Cheesecake", quantity: 1, price: 8.5 }], total: 23.0, status: "Delivered", riderId: "RID-206", time: "10:39 AM", date: dateString(), payment: "Paid" },
-      { id: "QB-2836", customerId: "CUS-1037", customer: "Ethan Patel", items: [{ name: "Classic Smash Burger", quantity: 1, price: 16 }, { name: "Iced Matcha Latte", quantity: 2, price: 6 }], total: 28.0, status: "Cancelled", riderId: "", time: "10:20 AM", date: dateString(), payment: "Refunded" },
-      { id: "QB-2835", customerId: "CUS-1042", customer: "Olivia Bennett", items: [{ name: "Truffle Mushroom Pasta", quantity: 1, price: 18.5 }], total: 18.5, status: "Delivered", riderId: "RID-207", time: "Yesterday", date: dateString(-1), payment: "Paid" }
-    ],
+    orders: [],
     notifications: [
       { id: "NTF-05", title: "Low stock: Organic baby spinach", message: "Only 5 bags left — below your 8 bag minimum. Add stock before the evening rush.", time: "8 min ago", kind: "inventory", read: false },
-      { id: "NTF-04", title: "New order received", message: "Order QB-2841 from Olivia Bennett is ready for preparation.", time: "14 min ago", kind: "order", read: false },
       { id: "NTF-03", title: "Rider shift updated", message: "Sofia Garcia is now on a delivery. There are 2 riders available.", time: "32 min ago", kind: "rider", read: false },
       { id: "NTF-02", title: "Daily sales goal reached", message: "You reached 80% of your weekday sales goal. Keep up the great work!", time: "1 hour ago", kind: "sales", read: true },
       { id: "NTF-01", title: "Welcome to QuickBite Admin", message: "Your local demo portal is ready. Changes save in this browser only.", time: "Yesterday", kind: "system", read: true }
@@ -81,7 +73,7 @@
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
   const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
-  const money = (value) => `$${Number(value || 0).toFixed(2)}`;
+  const money = (value) => QuickBiteAdminOrders.formatCurrency(value);
   const initials = (name) => String(name || "?").split(/\s+/).slice(0, 2).map((part) => part[0] || "").join("").toUpperCase();
   const shortDate = (value) => value === "Today" ? "Today" : value;
 
@@ -93,6 +85,12 @@
   let reportPeriod = "This week";
   let dashboardPeriod = "This week";
   let accessToken = null;
+  let currentAdmin = null;
+  let orderRefreshTimer = null;
+  let orderRefreshInFlight = null;
+  let ordersLoadError = "";
+  let ordersLoading = false;
+  let lastOrdersRefresh = null;
 
   function loadState() {
     try {
@@ -100,6 +98,8 @@
       if (!saved) return structuredClone(seed);
       const parsed = JSON.parse(saved);
       const loaded = { ...structuredClone(seed), ...parsed };
+      loaded.orders = [];
+      loaded.notifications = removeDemoOrderNotifications(loaded.notifications);
       loaded.employees = loaded.employees.map((employee) => ({ accessRole: "Staff", ...employee }));
       return loaded;
     } catch (error) {
@@ -110,7 +110,9 @@
 
   function persist() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      const savedState = { ...state };
+      delete savedState.orders;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(savedState));
     } catch (error) {
       console.error("Could not save QuickBite demo data.", error);
       toast("Changes could not be saved in this browser.", true);
@@ -212,10 +214,14 @@
       if (!user || !["admin", "employee"].includes(user.role)) {
         throw new Error("This account is not authorized for the Admin portal.");
       }
+      currentAdmin = user;
+      state.orders = [];
+      ordersLoadError = "";
       updateAdminIdentity(user);
       $("#loginScreen").classList.add("is-hidden");
       $("#appShell").classList.remove("is-hidden");
       navigate("dashboard");
+      startOrderPolling();
       toast(`Welcome back, ${user.name || user.username || user.email}!`);
     } catch (error) {
       accessToken = null;
@@ -230,8 +236,12 @@
   }
 
   async function logout() {
+    stopOrderPolling();
     const token = accessToken;
     accessToken = null;
+    currentAdmin = null;
+    state.orders = [];
+    ordersLoadError = "";
     if (token) {
       try { await apiRequest("/auth/logout", { method: "POST", authenticated: true, token }); } catch (_) { /* Discard the client token regardless. */ }
     }
@@ -240,6 +250,64 @@
     $("#loginPassword").value = "";
     $("#passwordError").textContent = "";
     toast("You have been signed out.");
+  }
+
+  function startOrderPolling() {
+    stopOrderPolling();
+    refreshOrders();
+    orderRefreshTimer = window.setInterval(() => refreshOrders(), 20000);
+  }
+
+  function stopOrderPolling() {
+    if (orderRefreshTimer) window.clearInterval(orderRefreshTimer);
+    orderRefreshTimer = null;
+  }
+
+  async function refreshOrders(manual = false) {
+    if (!accessToken) return false;
+    if (!orderRefreshInFlight) {
+      ordersLoading = true;
+      if (["dashboard", "orders", "reports", "riders"].includes(activePage)) renderPage();
+      const requestToken = accessToken;
+      orderRefreshInFlight = (async () => {
+        try {
+          const records = await apiRequest("/admin/orders", { authenticated: true, token: requestToken });
+          if (!Array.isArray(records)) throw new Error("The QuickBite API returned an invalid order list.");
+          if (accessToken !== requestToken) return false;
+          state.orders = records.map(mapOrder);
+          ordersLoadError = "";
+          lastOrdersRefresh = new Date();
+          return true;
+        } catch (error) {
+          if (accessToken === requestToken) {
+            ordersLoadError = error.message || "Unable to load orders from the QuickBite API.";
+          }
+          return false;
+        } finally {
+          ordersLoading = false;
+          orderRefreshInFlight = null;
+          if (accessToken && ["dashboard", "orders", "reports", "riders"].includes(activePage)) renderPage();
+          else updateCounts();
+        }
+      })();
+    }
+    const refreshed = await orderRefreshInFlight;
+    if (manual) {
+      toast(refreshed ? "Orders refreshed." : `Order refresh failed: ${ordersLoadError}`, !refreshed);
+    }
+    return refreshed;
+  }
+
+  function orderStatusBanner() {
+    if (ordersLoadError) {
+      return `<div class="order-error" role="alert"><span>Orders could not be refreshed: ${escapeHtml(ordersLoadError)}</span><button class="button button-secondary button-small" data-action="refresh-orders">Retry</button></div>`;
+    }
+    if (ordersLoading) return '<div class="order-refreshing" role="status">Refreshing live orders…</div>';
+    return "";
+  }
+
+  function orderRefreshLabel() {
+    return lastOrdersRefresh ? `Updated ${lastOrdersRefresh.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "Not refreshed yet";
   }
 
   function navigate(page) {
@@ -279,24 +347,26 @@
   }
 
   function renderDashboard() {
-    const revenue = state.orders.filter((order) => order.status !== "Cancelled").reduce((sum, order) => sum + Number(order.total), 0);
+    const dashboardOrders = state.orders.filter((order) => !["Cancelled", "Rejected"].includes(order.status));
+    const dashboardTotals = summarizeOrders(dashboardOrders);
     const activeRiders = state.riders.filter((rider) => rider.status === "Active").length;
     const availableRiders = state.riders.filter((rider) => rider.status === "Active" && rider.availability === "Available").length;
     const activeEmployees = state.employees.filter((employee) => employee.status === "Active").length;
     const latestOrders = state.orders.slice(0, 5);
     const chartData = salesForPeriod(dashboardPeriod);
-    return `${pageHeading("Good morning, Alex", "Here’s what’s happening at your café today.", `<button class="button button-secondary button-small" data-action="export-orders">↓ &nbsp;Export</button><button class="button button-primary button-small" data-page="orders">View orders <span>→</span></button>`)}
+    return `${pageHeading("Good morning, Alex", "Here’s what’s happening at your café today.", `<button class="button button-secondary button-small" data-action="refresh-orders">↻ &nbsp;Refresh orders</button><button class="button button-secondary button-small" data-action="export-orders">↓ &nbsp;Export</button><button class="button button-primary button-small" data-page="orders">View orders <span>→</span></button>`)}
+      ${orderStatusBanner()}
       <div class="kpi-grid">
         ${kpi("Total orders", state.orders.length.toLocaleString(), "▤", '<span class="positive">↗ 12.8%</span> vs last week')}
         ${kpi("Total customers", state.customers.length.toLocaleString(), "♙", '<span class="positive">↗ 8.2%</span> vs last month')}
         ${kpi("Active riders", activeRiders, "♧", `${availableRiders} available today`)}
         ${kpi("Team members", activeEmployees, "♧", `${state.employees.length} total employees`)}
-        ${kpi("Revenue", money(revenue), "$", '<span class="positive">↗ 9.4%</span> vs last week')}
+        ${kpi("Gross collections", money(dashboardTotals.grossCollections), "▥", `Food sales ${money(dashboardTotals.foodSales)} · Fees ${money(dashboardTotals.deliveryFeeCollections)}`)}
       </div>
       <div class="dashboard-grid">
-        <section class="panel"><div class="panel-head"><div><h2 class="panel-title">Sales overview</h2><p class="panel-subtitle">A little snapshot of your week</p></div><select class="select-compact" data-control="dashboard-period">${["Today", "This week", "This month"].map((period) => `<option ${period === dashboardPeriod ? "selected" : ""}>${period}</option>`).join("")}</select></div>${salesChart(chartData.buckets, true, chartData.labels)}<div class="sales-summary"><div><span>Period sales</span><b>${money(chartData.revenue)}</b></div><div><span>Average order</span><b>${money(chartData.revenue / Math.max(1, chartData.orders.length))}</b></div><div><span>Orders today</span><b>${state.orders.filter((o) => o.date === dateString()).length}</b></div></div></section>
+        <section class="panel"><div class="panel-head"><div><h2 class="panel-title">Sales overview</h2><p class="panel-subtitle">Food sales, delivery fees, and gross collections</p></div><select class="select-compact" data-control="dashboard-period">${["Today", "This week", "This month"].map((period) => `<option ${period === dashboardPeriod ? "selected" : ""}>${period}</option>`).join("")}</select></div>${salesChart(chartData.chartSeries, true, chartData.labels)}<div class="sales-summary"><div><span>Food sales</span><b>${money(chartData.foodSales)}</b></div><div><span>Delivery fees</span><b>${money(chartData.deliveryFeeCollections)}</b></div><div><span>Gross collections</span><b>${money(chartData.grossCollections)}</b></div><div><span>Average order (gross)</span><b>${money(chartData.averageOrderValue)}</b></div><div><span>Orders today</span><b>${state.orders.filter((o) => o.date === dateString()).length}</b></div></div></section>
         <section class="panel"><div class="panel-head"><div><h2 class="panel-title">Today’s activity</h2><p class="panel-subtitle">A few things to keep an eye on</p></div></div><div class="activity-list">
-          <div class="activity-item"><span class="activity-icon">⌁</span><div class="activity-copy"><b>Orders to prepare</b><span>Keep the kitchen moving</span></div><span class="activity-value">${state.orders.filter((o) => ["New", "Preparing"].includes(o.status)).length}</span></div>
+          <div class="activity-item"><span class="activity-icon">⌁</span><div class="activity-copy"><b>Orders awaiting confirmation</b><span>Review new customer orders</span></div><span class="activity-value">${state.orders.filter((o) => o.status === "Pending").length}</span></div>
           <div class="activity-item"><span class="activity-icon">♧</span><div class="activity-copy"><b>Riders available</b><span>Ready for a delivery</span></div><span class="activity-value">${availableRiders}</span></div>
           <div class="activity-item"><span class="activity-icon">▦</span><div class="activity-copy"><b>Low-stock items</b><span>Needs a quick restock</span></div><span class="activity-value">${lowStockCount()}</span></div>
           <div class="activity-item"><span class="activity-icon">✦</span><div class="activity-copy"><b>Average rating</b><span>Guests love what you do</span></div><span class="activity-value">4.9 / 5</span></div>
@@ -381,16 +451,17 @@
   }
 
   function renderOrders() {
-    const statuses = ["All statuses", "New", "Preparing", "On delivery", "Delivered", "Cancelled"];
+    const statuses = ["All statuses", ...ORDER_STATUSES];
     const orders = filteredOrders($("#orderSearch")?.value || "", orderStatusFilter);
-    return `${pageHeading("Order management", "Every order is a chance to make someone’s day.", `<button class="button button-secondary button-small" data-action="export-orders">↓ &nbsp;Export orders</button>`)}
+    return `${pageHeading("Order management", "Live orders from QuickBite.", `<span class="refresh-label">${escapeHtml(orderRefreshLabel())}</span><button class="button button-secondary button-small" data-action="refresh-orders">↻ &nbsp;Refresh</button><button class="button button-secondary button-small" data-action="export-orders">↓ &nbsp;Export orders</button>`)}
+      ${orderStatusBanner()}
       <div class="report-summary">
-        <div class="report-stat"><span>New &amp; preparing</span><b>${state.orders.filter((o) => ["New", "Preparing"].includes(o.status)).length}</b><small>Needs your attention</small></div>
-        <div class="report-stat"><span>On delivery</span><b>${state.orders.filter((o) => o.status === "On delivery").length}</b><small>Out with our riders</small></div>
+        <div class="report-stat"><span>Pending confirmation</span><b>${state.orders.filter((o) => o.status === "Pending").length}</b><small>Needs your attention</small></div>
+        <div class="report-stat"><span>Confirmed</span><b>${state.orders.filter((o) => o.status === "Confirmed").length}</b><small>Ready for rider assignment</small></div>
+        <div class="report-stat"><span>Active deliveries</span><b>${state.orders.filter((o) => ["Assigned", "Accepted", "Picked Up", "On the Way"].includes(o.status)).length}</b><small>With your riders</small></div>
         <div class="report-stat"><span>Delivered today</span><b>${state.orders.filter((o) => o.status === "Delivered" && o.date === dateString()).length}</b><small>Making people happy</small></div>
-        <div class="report-stat"><span>Today's revenue</span><b>${money(state.orders.filter((o) => o.date === dateString() && o.status !== "Cancelled").reduce((sum, o) => sum + o.total, 0))}</b><small>From ${state.orders.filter((o) => o.date === dateString() && o.status !== "Cancelled").length} fulfilled orders</small></div>
       </div>
-      <section class="panel table-panel"><div class="panel-head"><div><h2 class="panel-title">All orders <span class="cell-secondary">${state.orders.length} orders</span></h2></div><div class="table-tools"><label class="search-field">⌕ <input id="orderSearch" data-search="orders" placeholder="Search order or customer" aria-label="Search orders"></label><select class="filter-select" data-filter="orders">${statuses.map((status) => `<option ${status === orderStatusFilter ? "selected" : ""}>${status}</option>`).join("")}</select></div></div>${ordersTable(orders, true)}</section>`;
+      <section class="panel table-panel"><div class="panel-head"><div><h2 class="panel-title">All orders <span class="cell-secondary">${state.orders.length} orders</span></h2></div><div class="table-tools"><label class="search-field">⌕ <input id="orderSearch" data-search="orders" placeholder="Search order or customer" aria-label="Search orders"></label><select class="filter-select" data-filter="orders">${statuses.map((status) => `<option ${status === orderStatusFilter ? "selected" : ""}>${escapeHtml(status)}</option>`).join("")}</select></div></div>${ordersTable(orders, true)}</section>`;
   }
 
   function filteredOrders(search, filter) {
@@ -403,28 +474,28 @@
 
   function ordersTable(orders, includeRider) {
     if (!orders.length) return emptyState("No orders found", "Try a different search or status filter.");
-    return `<div class="table-wrap"><table><thead><tr><th>Order</th><th>Customer</th><th>Items</th><th>Total</th><th>Time</th><th>Status</th>${includeRider ? "<th>Rider</th>" : ""}<th></th></tr></thead><tbody>${orders.map((order, index) => {
+    return `<div class="table-wrap"><table><thead><tr><th>Order</th><th>Customer</th><th>Items</th><th>Food subtotal</th><th>Delivery fee</th><th>Grand total</th><th>Time</th><th>Status</th>${includeRider ? "<th>Rider</th>" : ""}<th></th></tr></thead><tbody>${orders.map((order, index) => {
       const rider = state.riders.find((r) => r.id === order.riderId);
       const itemText = order.items.map((item) => `${item.quantity}× ${item.name}`).join(", ");
-      return `<tr><td><span class="cell-primary">${escapeHtml(order.id)}</span><span class="cell-secondary">${escapeHtml(order.date)}</span></td><td><span class="cell-primary">${escapeHtml(order.customer)}</span><span class="cell-secondary">${escapeHtml(order.customerId)}</span></td><td><span class="cell-primary">${escapeHtml(itemText)}</span></td><td><span class="cell-primary">${money(order.total)}</span></td><td>${escapeHtml(order.time)}</td><td>${statusBadge(order.status)}</td>${includeRider ? `<td>${rider ? escapeHtml(rider.name) : '<span class="cell-secondary">Unassigned</span>'}</td>` : ""}<td><div class="row-actions"><button class="view-link" data-action="order-detail" data-id="${order.id}">Details</button></div></td></tr>`;
-    }).join("")}</tbody></table></div><div class="table-footer"><span>Showing ${orders.length} of ${state.orders.length} orders</span><span>Order updates are local demo changes</span></div>`;
+      return `<tr><td><span class="cell-primary">${escapeHtml(order.id)}</span><span class="cell-secondary">${escapeHtml(order.date)}</span></td><td><span class="cell-primary">${escapeHtml(order.customer)}</span><span class="cell-secondary">${escapeHtml(order.customerId)}</span></td><td><span class="cell-primary">${escapeHtml(itemText)}</span></td><td><span class="cell-primary">${money(order.subtotal)}</span></td><td><span class="cell-primary">${money(order.deliveryFee)}</span></td><td><span class="cell-primary">${money(order.total)}</span></td><td>${escapeHtml(order.time)}</td><td>${statusBadge(order.status)}</td>${includeRider ? `<td>${rider ? escapeHtml(rider.name) : order.riderId ? escapeHtml(order.riderId) : '<span class="cell-secondary">Unassigned</span>'}</td>` : ""}<td><div class="row-actions"><button class="view-link" data-action="order-detail" data-id="${escapeHtml(order.id)}">Details</button></div></td></tr>`;
+    }).join("")}</tbody></table></div><div class="table-footer"><span>Showing ${orders.length} of ${state.orders.length} live orders</span><span>${escapeHtml(orderRefreshLabel())}</span></div>`;
   }
 
   function renderReports() {
     const periodData = salesForPeriod(reportPeriod);
-    const periodRevenue = periodData.revenue;
     const completed = periodData.orders.filter((order) => order.status === "Delivered").length;
-    const averageOrder = periodRevenue / Math.max(1, periodData.orders.length);
     const best = periodData.bestSellers.slice(0, 5);
     return `${pageHeading("Sales & reports", "The numbers behind all those happy meals.", `<select class="filter-select" data-control="report-period">${["Today", "This week", "This month"].map((p) => `<option ${p === reportPeriod ? "selected" : ""}>${p}</option>`).join("")}</select><button class="button button-secondary button-small" data-action="export-report">↓ &nbsp;Export report</button>`)}
       <div class="report-summary">
-        <div class="report-stat"><span>Revenue · ${escapeHtml(reportPeriod)}</span><b>${money(periodRevenue)}</b><small>↑ 9.4% from last period</small></div>
+        <div class="report-stat"><span>Food sales · ${escapeHtml(reportPeriod)}</span><b>${money(periodData.foodSales)}</b><small>Food subtotal only</small></div>
+        <div class="report-stat"><span>Delivery-fee collections · ${escapeHtml(reportPeriod)}</span><b>${money(periodData.deliveryFeeCollections)}</b><small>Delivery fees only</small></div>
+        <div class="report-stat"><span>Gross collections · ${escapeHtml(reportPeriod)}</span><b>${money(periodData.grossCollections)}</b><small>Stored order totals</small></div>
+        <div class="report-stat"><span>Average order value (gross)</span><b>${money(periodData.averageOrderValue)}</b><small>Per non-cancelled order</small></div>
         <div class="report-stat"><span>Orders completed</span><b>${completed}</b><small>${periodData.orders.length} non-cancelled orders this period</small></div>
-        <div class="report-stat"><span>Average order value</span><b>${money(averageOrder)}</b><small>Per non-cancelled order</small></div>
         <div class="report-stat"><span>Best-selling item</span><b>${escapeHtml(best[0]?.name || "—")}</b><small>${best[0]?.quantity || 0} items sold this period</small></div>
       </div>
       <div class="report-grid">
-        <section class="panel"><div class="panel-head"><div><h2 class="panel-title">${escapeHtml(reportPeriod)} sales</h2><p class="panel-subtitle">Sales performance at a glance</p></div><span class="badge badge-green">↗ ${periodData.orders.length} orders</span></div>${salesChart(periodData.buckets, false, periodData.labels)}<div class="sales-summary"><div><span>Revenue</span><b>${money(periodRevenue)}</b></div><div><span>Best interval</span><b>${money(Math.max(...periodData.buckets))}</b></div><div><span>Period</span><b>${escapeHtml(reportPeriod)}</b></div></div></section>
+        <section class="panel"><div class="panel-head"><div><h2 class="panel-title">${escapeHtml(reportPeriod)} sales</h2><p class="panel-subtitle">Food sales, delivery fees, and gross collections</p></div><span class="badge badge-green">↗ ${periodData.orders.length} orders</span></div>${salesChart(periodData.chartSeries, false, periodData.labels)}<div class="sales-summary"><div><span>Food sales</span><b>${money(periodData.foodSales)}</b></div><div><span>Delivery fees</span><b>${money(periodData.deliveryFeeCollections)}</b></div><div><span>Gross collections</span><b>${money(periodData.grossCollections)}</b></div><div><span>Best interval (gross)</span><b>${money(Math.max(...periodData.chartSeries[2].values))}</b></div><div><span>Period</span><b>${escapeHtml(reportPeriod)}</b></div></div></section>
         <section class="panel"><div class="panel-head"><div><h2 class="panel-title">Best sellers</h2><p class="panel-subtitle">Fan favorites, ranked for this period</p></div></div><div class="best-list">${best.map((item, index) => `<div class="best-item"><span class="best-rank">${String(index + 1).padStart(2, "0")}</span><div><b>${escapeHtml(item.name)}</b><span>${item.quantity} sold · ${escapeHtml(item.category)}</span></div><strong>${money(item.revenue)}</strong></div>`).join("") || '<div class="empty-state">No order items to report for this period.</div>'}</div></section>
       </div>`;
   }
@@ -454,25 +525,35 @@
     }
     end.setHours(23, 59, 59, 999);
     const orders = state.orders.filter((order) => {
-      if (order.status === "Cancelled") return false;
+      if (["Cancelled", "Rejected"].includes(order.status)) return false;
       const orderDate = new Date(`${order.date}T12:00:00`);
       return orderDate >= start && orderDate <= end;
     });
-    const buckets = Array(7).fill(0);
+    const chartSeries = [
+      { label: "Food sales", color: "#1d6b4b", values: Array(7).fill(0) },
+      { label: "Delivery fees", color: "#d99b37", values: Array(7).fill(0) },
+      { label: "Gross collections", color: "#5277a5", values: Array(7).fill(0) }
+    ];
+    const addOrderToBucket = (index, order) => {
+      const amounts = getOrderAmounts(order);
+      chartSeries[0].values[index] += amounts.foodSales;
+      chartSeries[1].values[index] += amounts.deliveryFeeCollections;
+      chartSeries[2].values[index] += amounts.grossCollections;
+    };
     const labels = [];
     if (period === "Today") {
       labels.push("9a", "11a", "1p", "3p", "5p", "7p", "9p");
       orders.forEach((order) => {
         const hour = orderTimeHour(order.time);
         const bucket = Math.max(0, Math.min(6, Math.floor((hour - 9) / 2)));
-        buckets[bucket] += Number(order.total) || 0;
+        addOrderToBucket(bucket, order);
       });
     } else if (period === "This week") {
       const names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
       labels.push(...names);
       orders.forEach((order) => {
         const day = new Date(`${order.date}T12:00:00`).getDay();
-        buckets[(day + 6) % 7] += Number(order.total) || 0;
+        addOrderToBucket((day + 6) % 7, order);
       });
     } else {
       const daysInMonth = end.getDate();
@@ -485,7 +566,7 @@
       orders.forEach((order) => {
         const day = new Date(`${order.date}T12:00:00`).getDate();
         const bucket = Math.min(6, Math.floor((day - 1) / bucketSize));
-        buckets[bucket] += Number(order.total) || 0;
+        addOrderToBucket(bucket, order);
       });
     }
     const bestSellers = new Map();
@@ -499,8 +580,8 @@
       bestSellers.set(item.name, entry);
     }));
     return {
-      orders, buckets, labels,
-      revenue: orders.reduce((sum, order) => sum + (Number(order.total) || 0), 0),
+      orders, chartSeries, labels,
+      ...summarizeOrders(orders),
       bestSellers: [...bestSellers.values()].sort((a, b) => b.quantity - a.quantity || b.revenue - a.revenue)
     };
   }
@@ -513,30 +594,39 @@
     return hour;
   }
 
-  function salesChart(values, bars, chartLabels) {
-    const width = 560, height = 172, left = 36, right = 12, top = 12, bottom = 27;
-    const max = Math.max(...values, 1) * 1.15;
+  function salesChart(series, bars, chartLabels) {
+    const max = Math.max(...series.flatMap((entry) => entry.values), 1) * 1.15;
+    const gridLabels = [0, 1, 2, 3].map((i) => money(Math.round(max * (1 - i / 3))));
+    const left = Math.max(36, Math.ceil(Math.max(...gridLabels.map((label) => label.length)) * 7 + 8));
+    const width = 560, height = 172, right = 12, top = 12, bottom = 27;
     const usableW = width - left - right, usableH = height - top - bottom;
-    const points = values.map((value, i) => [left + usableW * (i / Math.max(1, values.length - 1)), top + usableH * (1 - value / max)]);
     const labels = chartLabels || ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-    const grid = [0, 1, 2, 3].map((i) => {
+    const grid = gridLabels.map((label, i) => {
       const y = top + usableH * (i / 3);
-      return `<line class="chart-grid-line" x1="${left}" y1="${y}" x2="${width - right}" y2="${y}"></line><text class="chart-label" x="0" y="${y + 3}">$${Math.round(max * (1 - i / 3))}</text>`;
+      return `<line class="chart-grid-line" x1="${left}" y1="${y}" x2="${width - right}" y2="${y}"></line><text class="chart-label" text-anchor="end" x="${left - 8}" y="${y + 3}">${label}</text>`;
     }).join("");
     const xLabels = labels.map((label, i) => `<text class="chart-label" text-anchor="middle" x="${left + usableW * (i / Math.max(1, labels.length - 1))}" y="${height - 5}">${label}</text>`).join("");
+    const legend = `<div class="chart-legend">${series.map((entry) => `<span><i style="background:${entry.color}"></i>${entry.label}</span>`).join("")}</div>`;
     if (bars) {
-      const barW = usableW / values.length * .42;
-      const rects = values.map((value, i) => {
-        const x = left + usableW * (i / values.length) + (usableW / values.length - barW) / 2;
+      const groupW = usableW / labels.length;
+      const barW = groupW / (series.length + 1);
+      const rects = series.flatMap((entry, seriesIndex) => entry.values.map((value, i) => {
+        const x = left + groupW * i + (groupW - barW * series.length) / 2 + barW * seriesIndex;
         const h = usableH * value / max;
-        return `<rect class="chart-bar ${i === 5 ? "highlight" : ""}" x="${x}" y="${top + usableH - h}" width="${barW}" height="${h}" rx="4"></rect>`;
-      }).join("");
-      return `<div class="chart-area"><svg class="chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Sales overview bar chart">${grid}${rects}${xLabels}</svg></div>`;
+        return `<rect class="chart-bar" fill="${entry.color}" x="${x}" y="${top + usableH - h}" width="${barW * .86}" height="${h}" rx="3"></rect>`;
+      })).join("");
+      return `<div class="chart-area"><svg class="chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Food sales, delivery fees, and gross collections bar chart">${grid}${rects}${xLabels}</svg>${legend}</div>`;
     }
-    const path = points.map((point, index) => `${index ? "L" : "M"}${point[0]},${point[1]}`).join(" ");
-    const fillPath = `${path} L${points[points.length - 1][0]},${height - bottom} L${points[0][0]},${height - bottom} Z`;
-    const dots = points.map(([x, y]) => `<circle class="chart-dot" cx="${x}" cy="${y}" r="3.5"></circle>`).join("");
-    return `<div class="chart-area"><svg class="chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(reportPeriod)} sales line chart"><defs><linearGradient id="chartFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#1d6b4b" stop-opacity=".18"></stop><stop offset="100%" stop-color="#1d6b4b" stop-opacity="0"></stop></linearGradient></defs>${grid}<path class="chart-fill" d="${fillPath}"></path><path class="chart-path" d="${path}"></path>${dots}${xLabels}</svg></div>`;
+    const lines = series.map((entry) => {
+      const points = entry.values.map((value, i) => [
+        left + usableW * (i / Math.max(1, entry.values.length - 1)),
+        top + usableH * (1 - value / max)
+      ]);
+      const path = points.map((point, index) => `${index ? "L" : "M"}${point[0]},${point[1]}`).join(" ");
+      const dots = points.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3" fill="#fff" stroke="${entry.color}" stroke-width="2"></circle>`).join("");
+      return `<path d="${path}" fill="none" stroke="${entry.color}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></path>${dots}`;
+    }).join("");
+    return `<div class="chart-area"><svg class="chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(reportPeriod)} food sales, delivery fees, and gross collections line chart">${grid}${lines}${xLabels}</svg>${legend}</div>`;
   }
 
   function handlePageClick(event) {
@@ -549,6 +639,7 @@
     else if (action === "view") showRecord(type, id);
     else if (action === "delete") deleteRecord(type, id);
     else if (action === "order-detail") showOrder(id);
+    else if (action === "refresh-orders") refreshOrders(true);
     else if (action === "rider-orders") showRiderOrders(id);
     else if (action === "toggle-menu") toggleMenuItem(id);
     else if (action === "stock-change") changeStock(id, Number(button.dataset.delta));
@@ -559,12 +650,12 @@
       inventoryFilter = "Low stock";
       const select = $('[data-filter="inventory"]');
       if (select) { select.value = inventoryFilter; applyFilters(); }
-    } else if (action === "export-orders") exportCsv("quickbite-orders.csv", ["Order", "Customer", "Status", "Total", "Date"], state.orders.map((o) => [o.id, o.customer, o.status, o.total, o.date]));
+    } else if (action === "export-orders") exportCsv("quickbite-orders.csv", ["Order", "Customer", "Status", "Food subtotal (PKR)", "Delivery fee (PKR)", "Grand total (PKR)", "Date"], state.orders.map((o) => [o.id, o.customer, o.status, money(o.subtotal), money(o.deliveryFee), money(o.total), o.date]));
     else if (action === "export-report") {
       const report = salesForPeriod(reportPeriod);
       exportCsv("quickbite-sales-report.csv",
-        ["Order ID", "Date", "Customer", "Status", "Item", "Quantity", "Unit Price", "Line Total"],
-        report.orders.flatMap((order) => order.items.map((item) => [order.id, order.date, order.customer, order.status, item.name, item.quantity, item.price, (Number(item.quantity) * Number(item.price)).toFixed(2)])));
+        ["Order ID", "Date", "Customer", "Status", "Food Subtotal (PKR)", "Delivery Fee (PKR)", "Grand Total (PKR)", "Item", "Quantity", "Unit Price (PKR)", "Line Total (PKR)"],
+        salesReportRows(report.orders, money));
     }
   }
 
@@ -672,10 +763,10 @@
   }
 
   function formFields(type, item = {}) {
-    if (type === "customers") return `${textField("name", "Full name", item.name)}${textField("email", "Email address", item.email, { type: "email" })}${textField("phone", "Phone number", item.phone)}${selectField("status", "Status", item.status || "Active", ["Active", "Inactive"])}${textField("orders", "Total orders", item.orders ?? 0, { type: "number", min: 0 })}${textField("spend", "Total spent ($)", item.spend ?? 0, { type: "number", min: 0, step: ".01" })}`;
+    if (type === "customers") return `${textField("name", "Full name", item.name)}${textField("email", "Email address", item.email, { type: "email" })}${textField("phone", "Phone number", item.phone)}${selectField("status", "Status", item.status || "Active", ["Active", "Inactive"])}${textField("orders", "Total orders", item.orders ?? 0, { type: "number", min: 0 })}${textField("spend", "Total spent (PKR)", item.spend ?? 0, { type: "number", min: 0, step: ".01" })}`;
     if (type === "riders") return `${textField("name", "Full name", item.name)}${textField("email", "Email address", item.email, { type: "email" })}${textField("phone", "Phone number", item.phone)}${selectField("vehicle", "Vehicle", item.vehicle || "E-bike", ["E-bike", "Scooter", "Bicycle", "Car"])}${selectField("availability", "Availability", item.availability || "Available", ["Available", "On delivery", "Off duty"])}${selectField("status", "Account status", item.status || "Active", ["Active", "Inactive"])}${textField("deliveries", "Completed deliveries", item.deliveries ?? 0, { type: "number", min: 0 })}${textField("rating", "Rider rating (0–5)", item.rating ?? 5, { type: "number", min: 0, step: ".1" })}`;
     if (type === "employees") return `${textField("name", "Full name", item.name)}${textField("email", "Email address", item.email, { type: "email" })}${textField("phone", "Phone number", item.phone)}${selectField("role", "Job role", item.role || "Chef", ["Store manager", "Kitchen lead", "Chef", "Kitchen assistant", "Cashier", "Customer service"])}${selectField("accessRole", "Portal access role", item.accessRole || "Staff", roleDefinitions.map((role) => role.name))}${selectField("shift", "Shift", item.shift || "Morning", ["Morning", "Day", "Evening", "Night"])}${selectField("status", "Status", item.status || "Active", ["Active", "On leave", "Inactive"])}${textField("joined", "Start date", item.joined || dateString(), { type: "date" })}`;
-    if (type === "menu") return `${textField("name", "Food name", item.name)}${selectField("category", "Category", item.category || "Burgers", ["Burgers", "Healthy bowls", "Pasta", "Wraps", "Desserts", "Drinks", "Sides"])}${textField("price", "Price ($)", item.price ?? "", { type: "number", min: 0, step: ".01" })}${textField("image", "Image URL (optional)", item.image || "", { required: false, placeholder: "https://example.com/image.jpg" })}${textField("emoji", "Food icon", item.emoji || "🍽️", { required: false })}${selectField("available", "Availability", item.available === false ? "Unavailable" : "Available", ["Available", "Unavailable"])}${textField("sold", "Units sold", item.sold ?? 0, { type: "number", min: 0 })}${textareaField("description", "Description", item.description || "")}`;
+    if (type === "menu") return `${textField("name", "Food name", item.name)}${selectField("category", "Category", item.category || "Burgers", ["Burgers", "Healthy bowls", "Pasta", "Wraps", "Desserts", "Drinks", "Sides"])}${textField("price", "Price (PKR)", item.price ?? "", { type: "number", min: 0, step: ".01" })}${textField("image", "Image URL (optional)", item.image || "", { required: false, placeholder: "https://example.com/image.jpg" })}${textField("emoji", "Food icon", item.emoji || "🍽️", { required: false })}${selectField("available", "Availability", item.available === false ? "Unavailable" : "Available", ["Available", "Unavailable"])}${textField("sold", "Units sold", item.sold ?? 0, { type: "number", min: 0 })}${textareaField("description", "Description", item.description || "")}`;
     if (type === "inventory") return `${textField("name", "Ingredient name", item.name)}${selectField("category", "Category", item.category || "Produce", ["Produce", "Dairy & eggs", "Meat & poultry", "Pantry", "Beverages", "Other"])}${textField("quantity", "Current quantity", item.quantity ?? 0, { type: "number", min: 0 })}${textField("minimum", "Minimum stock level", item.minimum ?? 1, { type: "number", min: 0 })}${textField("unit", "Unit (e.g. kg, pieces)", item.unit || "pieces")}${textField("supplier", "Supplier", item.supplier)}${textField("updated", "Last updated", item.updated || "Today")}`;
     return "";
   }
@@ -750,15 +841,40 @@
     $("#modalRoot").innerHTML = `<div class="modal-backdrop"><section class="modal" role="dialog" aria-modal="true"><div class="modal-head"><div><h2>${title}</h2><p>Customer details</p></div><button class="modal-close" data-modal-close aria-label="Close">×</button></div><div class="modal-body"><div class="detail-grid">${labels.map(([label, value]) => `<div class="detail-item"><span>${escapeHtml(label)}</span><b>${escapeHtml(value)}</b></div>`).join("")}</div></div><div class="modal-foot"><button class="button button-secondary button-small" data-modal-close>Close</button><button class="button button-primary button-small" data-action="edit" data-type="${type}" data-id="${id}">Edit customer</button></div></section></div>`;
   }
 
-  function showOrder(id) {
+  async function showOrder(id) {
     const order = state.orders.find((item) => item.id === id);
     if (!order) return;
-    const riderOptions = assignableRiders(order).map((r) => `<option value="${r.id}" ${r.id === order.riderId ? "selected" : ""}>${escapeHtml(r.name)} · ${escapeHtml(r.availability)}</option>`).join("");
-    $("#modalRoot").innerHTML = `<div class="modal-backdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div class="modal-head"><div><h2 id="modalTitle">Order ${escapeHtml(order.id)}</h2><p>${escapeHtml(order.date)} · ${escapeHtml(order.time)}</p></div><button class="modal-close" data-modal-close aria-label="Close">×</button></div><div class="modal-body"><div class="detail-grid"><div class="detail-item"><span>Customer</span><b>${escapeHtml(order.customer)}</b></div><div class="detail-item"><span>Payment</span><b>${escapeHtml(order.payment)}</b></div><div class="detail-item"><span>Order status</span><b>${escapeHtml(order.status)}</b></div><div class="detail-item"><span>Total</span><b>${money(order.total)}</b></div></div><div class="detail-section"><h3>Items</h3>${order.items.map((item) => `<div class="detail-line"><span>${item.quantity} × ${escapeHtml(item.name)}</span><b>${money(item.quantity * item.price)}</b></div>`).join("")}<div class="detail-line"><b>Total amount</b><b>${money(order.total)}</b></div></div><div class="form-grid"><div class="form-field"><label for="orderStatus">Update order status</label><select id="orderStatus">${["New", "Preparing", "On delivery", "Delivered", "Cancelled"].map((status) => `<option ${status === order.status ? "selected" : ""}>${status}</option>`).join("")}</select></div><div class="form-field"><label for="orderRider">Assign a rider</label><select id="orderRider"><option value="">Unassigned</option>${riderOptions}</select><small class="cell-secondary">Only available riders can be assigned. Set status to On delivery before assigning.</small></div></div><p id="orderError" class="field-error"></p></div><div class="modal-foot"><button class="button button-secondary button-small" data-modal-close>Close</button><button class="button button-primary button-small" id="saveOrder" data-id="${order.id}">Save order</button></div></section></div>`;
+    let riders = [];
+    let riderLoadError = "";
+    const canAssign = order.status === "Confirmed" && ["Super Admin", "Manager"].includes(currentAdmin?.accessRole);
+    if (canAssign) {
+      try {
+        const records = await apiRequest("/admin/riders", { authenticated: true });
+        if (!Array.isArray(records)) throw new Error("The QuickBite API returned an invalid rider list.");
+        riders = records.map(mapRider);
+      } catch (error) {
+        riderLoadError = error.message || "Unable to load available riders.";
+      }
+    }
+    const riderOptions = canAssign && !riderLoadError
+      ? assignableRiders(order, riders).map((rider) => `<option value="${escapeHtml(rider.id)}">${escapeHtml(rider.name)} · ${escapeHtml(rider.availability)}</option>`).join("")
+      : "";
+    const statusOptions = adminStatusOptions(order.status);
+    const statusControl = statusOptions.length > 1
+      ? `<select id="orderStatus">${statusOptions.map((status) => `<option ${status === order.status ? "selected" : ""}>${escapeHtml(status)}</option>`).join("")}</select>`
+      : `<select id="orderStatus" disabled><option>${escapeHtml(order.status)}</option></select>`;
+    const riderControl = order.status === "Confirmed"
+      ? canAssign
+        ? riderLoadError
+          ? `<p class="field-error">Rider list unavailable: ${escapeHtml(riderLoadError)}</p>`
+          : `<select id="orderRider"><option value="">Do not assign a rider</option>${riderOptions}</select><small>Only an available rider can be assigned.</small>`
+        : `<p class="cell-secondary">Your role can confirm orders but cannot assign riders.</p>`
+      : `<p class="cell-secondary">${order.riderId ? `Assigned rider ID: ${escapeHtml(order.riderId)}` : "Riders can be assigned after confirmation."}</p>`;
+    $("#modalRoot").innerHTML = `<div class="modal-backdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div class="modal-head"><div><h2 id="modalTitle">Order ${escapeHtml(order.id)}</h2><p>${escapeHtml(order.date)} · ${escapeHtml(order.time)}</p></div><button class="modal-close" data-modal-close aria-label="Close">×</button></div><div class="modal-body"><div class="detail-grid"><div class="detail-item"><span>Customer</span><b>${escapeHtml(order.customer)}</b></div><div class="detail-item"><span>Phone</span><b>${escapeHtml(order.customerPhone || "—")}</b></div><div class="detail-item"><span>Payment</span><b>${escapeHtml(order.payment)}</b></div><div class="detail-item"><span>Order status</span><b>${statusBadge(order.status)}</b></div><div class="detail-item"><span>Food subtotal</span><b>${money(order.subtotal)}</b></div><div class="detail-item"><span>Delivery fee</span><b>${money(order.deliveryFee)}</b></div><div class="detail-item"><span>Grand total</span><b>${money(order.total)}</b></div><div class="detail-item"><span>Delivery address</span><b>${escapeHtml(order.deliveryAddress || "—")}</b></div></div><div class="detail-section"><h3>Items</h3>${order.items.map((item) => `<div class="detail-line"><span>${item.quantity} × ${escapeHtml(item.name)}</span><b>${money(item.lineTotal || item.quantity * item.price)}</b></div>`).join("")}<div class="detail-line"><span>Food subtotal</span><b>${money(order.subtotal)}</b></div><div class="detail-line"><span>Delivery fee</span><b>${money(order.deliveryFee)}</b></div><div class="detail-line"><b>Grand total</b><b>${money(order.total)}</b></div></div><div class="form-grid"><div class="form-field"><label for="orderStatus">Update order status</label>${statusControl}</div><div class="form-field"><label for="orderRider">Assign a rider</label>${riderControl}</div></div><p id="orderError" class="field-error"></p></div><div class="modal-foot"><button class="button button-secondary button-small" data-modal-close>Close</button><button class="button button-primary button-small" id="saveOrder" data-id="${escapeHtml(order.id)}">Save order</button></div></section></div>`;
   }
 
-  function assignableRiders(order) {
-    return state.riders.filter((rider) => {
+  function assignableRiders(order, riders) {
+    return riders.filter((rider) => {
       if (rider.status !== "Active") return false;
       const busyElsewhere = state.orders.some((candidate) =>
         candidate.id !== order.id && activeOrder(candidate) && candidate.riderId === rider.id);
@@ -766,37 +882,54 @@
     });
   }
 
-  function saveOrderUpdate(event) {
+  async function saveOrderUpdate(event) {
     const id = event.target.closest("#saveOrder")?.dataset.id;
     const order = state.orders.find((item) => item.id === id);
     if (!order) return;
-    const riderId = $("#orderRider").value;
+    const saveButton = $("#saveOrder");
+    const riderId = $("#orderRider")?.value || "";
     const status = $("#orderStatus").value;
-    const selectedRider = state.riders.find((rider) => rider.id === riderId);
-    const assignedElsewhere = riderId && state.orders.some((candidate) =>
-      candidate.id !== order.id && activeOrder(candidate) && candidate.riderId === riderId);
-    if (riderId && !["Delivered", "Cancelled"].includes(status) && status !== "On delivery") {
-      $("#orderError").textContent = "Set the order to On delivery before assigning a rider.";
+    if (riderId && riderId !== order.riderId && status !== "Confirmed") {
+      $("#orderError").textContent = "A rider can only be assigned to a confirmed order.";
       return;
     }
-    if (riderId && riderId !== order.riderId && (status === "Delivered" || status === "Cancelled")) {
-      $("#orderError").textContent = "A rider cannot be newly assigned to a completed or cancelled order.";
-      return;
+    saveButton.disabled = true;
+    saveButton.setAttribute("aria-busy", "true");
+    try {
+      let updated = order;
+      if (status !== order.status) {
+        const response = await apiRequest(`/admin/orders/${encodeURIComponent(id)}/status`, {
+          method: "PATCH",
+          authenticated: true,
+          body: { status }
+        });
+        updated = mapOrder(response);
+        state.orders = state.orders.map((item) => item.id === id ? updated : item);
+      }
+      if (riderId && riderId !== updated.riderId) {
+        const response = await apiRequest(`/admin/orders/${encodeURIComponent(id)}/assign`, {
+          method: "POST",
+          authenticated: true,
+          body: { riderId }
+        });
+        updated = mapOrder(response);
+        state.orders = state.orders.map((item) => item.id === id ? updated : item);
+      }
+      await refreshOrders();
+      closeModal();
+      renderPage();
+      toast(`Order ${id} updated.`);
+    } catch (error) {
+      await refreshOrders();
+      const errorNode = $("#orderError");
+      if (errorNode) errorNode.textContent = error.message || "The order could not be updated.";
+    } finally {
+      const button = $("#saveOrder");
+      if (button) {
+        button.disabled = false;
+        button.removeAttribute("aria-busy");
+      }
     }
-    if (riderId && (!selectedRider || selectedRider.status !== "Active" || assignedElsewhere ||
-      (riderId !== order.riderId && selectedRider.availability !== "Available"))) {
-      $("#orderError").textContent = "That rider is no longer available. Choose an available rider.";
-      return;
-    }
-    const previousRiderId = order.riderId;
-    order.riderId = riderId;
-    order.status = status;
-    refreshRiderAvailability(previousRiderId);
-    if (riderId !== previousRiderId) refreshRiderAvailability(riderId);
-    persist();
-    closeModal();
-    renderPage();
-    toast(`Order ${id} updated.`);
   }
 
   function refreshRiderAvailability(riderId) {
@@ -861,7 +994,7 @@
   }
 
   function updateCounts() {
-    const pending = state.orders.filter((order) => ["New", "Preparing"].includes(order.status)).length;
+    const pending = state.orders.filter((order) => order.status === "Pending").length;
     const unread = state.notifications.filter((item) => !item.read).length;
     $("#pendingCount").textContent = pending;
     $("#unreadCount").textContent = unread;
@@ -876,7 +1009,10 @@
     const classes = {
       Active: "badge-active", Available: "badge-available", "On delivery": "badge-on-delivery",
       "Off duty": "badge-neutral", Inactive: "badge-neutral", "On leave": "badge-amber",
-      New: "badge-new", Preparing: "badge-preparing", Delivered: "badge-delivered",
+      New: "badge-new", Pending: "badge-pending", Confirmed: "badge-confirmed",
+      Assigned: "badge-assigned", Accepted: "badge-accepted", "Picked Up": "badge-picked-up",
+      "On the Way": "badge-on-the-way", Preparing: "badge-preparing", Delivered: "badge-delivered",
+      Rejected: "badge-cancelled",
       Cancelled: "badge-cancelled", "Out of stock": "badge-out-of-stock", "Low stock": "badge-low",
       "In stock": "badge-green", Unavailable: "badge-neutral", "Paid": "badge-paid", "Refunded": "badge-neutral"
     };

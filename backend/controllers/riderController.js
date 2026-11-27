@@ -31,8 +31,8 @@ function riderController({ repository, orderService, notificationService }) {
           const date = new Date(order.updatedAt);
           return date >= bounds.start && date <= bounds.end;
         });
-        const gross = orders.reduce((sum, order) => sum + order.total, 0);
-        return { deliveries: orders.length, earnings: Number((gross * 0.1).toFixed(2)) };
+        const foodSubtotal = orders.reduce((sum, order) => sum + Number(order.subtotal ?? order.total), 0);
+        return { deliveries: orders.length, earnings: Number((foodSubtotal * 0.1).toFixed(2)) };
       };
       const activeOrders = await repository.listOrders((order) => order.riderId === req.user.id && !["Delivered", "Rejected", "Cancelled"].includes(order.status));
       const cashToCollect = activeOrders.filter((order) => order.paymentMethod === "Cash").reduce((sum, order) => sum + order.total, 0);

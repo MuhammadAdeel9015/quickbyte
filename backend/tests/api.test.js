@@ -1,30 +1,65 @@
 const { beforeEach, test } = require("node:test");
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const bcrypt = require("bcryptjs");
 const request = require("supertest");
 const { createApp } = require("../app");
 const { periodBounds } = require("../utils/date");
 
 let app;
 let api;
+let adminPassword;
 
-beforeEach(() => {
+beforeEach(async () => {
   app = createApp();
   api = request(app);
+  adminPassword = crypto.randomBytes(24).toString("base64url");
+  app.locals.repository.updateUser("ADM-001", {
+    passwordHash: await bcrypt.hash(adminPassword, 10),
+    active: true
+  });
 });
 
-async function login(path, email, password) {
-  const response = await api.post(`/api/auth/${path}`).send({ email, password });
+async function login(path, identifier, password) {
+  const credentials = path === "admin/login"
+    ? { username: identifier, password }
+    : { email: identifier, password };
+  const response = await api.post(`/api/auth/${path}`).send(credentials);
   assert.equal(response.status, 200);
   return response.body.data.token;
 }
 
-async function makeOrder(token, menuItemId = "FOOD-015") {
+async function loginAdmin() {
+  return login("admin/login", "LOCAL-TEST-ADMIN", adminPassword);
+}
+
+async function makeOrder(token, menuItemId = "FOOD-015", idempotencyKey = crypto.randomUUID()) {
   const response = await api.post("/api/customers/orders")
     .set("Authorization", `Bearer ${token}`)
-    .send({ items: [{ menuItemId, quantity: 2 }], deliveryAddress: "1 Market Street, San Francisco", paymentMethod: "Cash" });
+    .send({ idempotencyKey, items: [{ menuItemId, quantity: 2 }], deliveryAddress: "1 Market Street, San Francisco", paymentMethod: "Cash" });
   assert.equal(response.status, 201);
   return response.body.data;
 }
+
+test("admin login rejects an incorrect password and protects admin routes", async () => {
+  const service = app.locals.services.authService;
+  const password = crypto.randomBytes(24).toString("base64url");
+  await service.provisionAdmin({ name: "API Test Admin", username: "api-admin", password });
+
+  const incorrect = await api.post("/api/auth/admin/login")
+    .send({ username: "api-admin", password: `${password}-wrong` });
+  assert.equal(incorrect.status, 401);
+
+  const correct = await api.post("/api/auth/admin/login")
+    .send({ username: "API-ADMIN", password });
+  assert.equal(correct.status, 200);
+  assert.equal(correct.body.data.user.role, "admin");
+  assert.equal(correct.body.data.user.username, "api-admin");
+  assert.equal("passwordHash" in correct.body.data.user, false);
+  assert.equal((await api.get("/api/admin/dashboard")).status, 401);
+  assert.equal((await api.get("/api/admin/dashboard")
+    .set("Authorization", `Bearer ${correct.body.data.token}`)).status, 200);
+});
 
 test("health, customer registration, password login, and protected routes", async () => {
   assert.equal((await api.get("/health")).body.status, "ok");
@@ -39,7 +74,7 @@ test("health, customer registration, password login, and protected routes", asyn
   assert.equal((await api.get("/api/auth/me").set("Authorization", `Bearer ${token}`)).body.data.email, "test.customer@email.test");
   assert.equal((await api.post("/api/auth/logout").set("Authorization", `Bearer ${token}`).send({})).status, 200);
   assert.equal((await api.get("/api/customers/me")).status, 401);
-  const admin = await login("admin/login", "admin@quickbite.test", "QuickBiteAdmin123");
+  const admin = await loginAdmin();
   assert.equal((await api.post("/api/admin/customers")
     .set("Authorization", `Bearer ${admin}`)
     .send({})).status, 400);
@@ -66,10 +101,10 @@ test("menu retrieval and endpoint role authorization", async () => {
   assert.equal(menu.body.data.length, 1);
   const customer = await login("customer/login", "olivia.bennett@email.test", "CustomerDemo123");
   assert.equal((await api.get("/api/admin/dashboard").set("Authorization", `Bearer ${customer}`)).status, 403);
-  const manager = await login("admin/login", "chloe.n@email.test", "ManagerDemo123");
+  const manager = await login("admin/login", "CHLOE.N", "ManagerDemo123");
   assert.equal((await api.get("/api/admin/dashboard").set("Authorization", `Bearer ${manager}`)).status, 200);
   assert.equal((await api.get("/api/admin/roles").set("Authorization", `Bearer ${manager}`)).status, 403);
-  const admin = await login("admin/login", "admin@quickbite.test", "QuickBiteAdmin123");
+  const admin = await loginAdmin();
   const roles = await api.get("/api/admin/roles").set("Authorization", `Bearer ${admin}`);
   assert.equal(roles.status, 200);
   assert.deepEqual(roles.body.data.map((role) => role.name), ["Super Admin", "Manager", "Staff"]);
@@ -131,9 +166,16 @@ test("order ownership, confirmation, rider assignment constraints, delivery work
     name: "Second Customer", email: "second.customer@email.test", phone: "+14155550198", password: "Password123"
   });
   const other = otherRegistration.body.data.token;
-  const admin = await login("admin/login", "admin@quickbite.test", "QuickBiteAdmin123");
+  const admin = await loginAdmin();
   const order = await makeOrder(customer);
+  assert.equal(order.subtotal, 29);
+  assert.equal(order.deliveryFee, 500);
+  assert.equal(order.total, 529);
   assert.equal((await api.get(`/api/customers/orders/${order.id}`).set("Authorization", `Bearer ${other}`)).status, 403);
+  const listed = await api.get("/api/admin/orders").set("Authorization", `Bearer ${admin}`);
+  assert.equal(listed.status, 200);
+  assert.ok(listed.body.data.some((item) => item.id === order.id && item.status === "Pending"));
+  assert.equal((await api.get("/api/admin/orders").set("Authorization", `Bearer ${customer}`)).status, 403);
 
   const confirm = await api.patch(`/api/admin/orders/${order.id}/status`).set("Authorization", `Bearer ${admin}`).send({ status: "Confirmed" });
   assert.equal(confirm.body.data.status, "Confirmed");
@@ -156,12 +198,16 @@ test("order ownership, confirmation, rider assignment constraints, delivery work
   assert.equal(unavailableAssignment.status, 409);
 
   const rider = await login("rider/login", "daniel.brooks@quickbite.test", "RiderDemo123");
+  const activeEarnings = await api.get("/api/rider/earnings").set("Authorization", `Bearer ${rider}`);
+  assert.equal(activeEarnings.body.data.cashToCollect, order.total);
   assert.equal((await api.post(`/api/rider/orders/${order.id}/accept`).set("Authorization", `Bearer ${rider}`)).body.data.status, "Accepted");
   for (const status of ["Picked Up", "On the Way", "Delivered"]) {
     const response = await api.patch(`/api/rider/orders/${order.id}/status`).set("Authorization", `Bearer ${rider}`).send({ status });
     assert.equal(response.status, 200);
     assert.equal(response.body.data.status, status);
   }
+  const completedEarnings = await api.get("/api/rider/earnings").set("Authorization", `Bearer ${rider}`);
+  assert.equal(completedEarnings.body.data.today.earnings, 2.9);
   const riders = (await api.get("/api/admin/riders").set("Authorization", `Bearer ${admin}`)).body.data;
   assert.equal(riders.find((item) => item.id === "RID-208").availability, "Available");
   assert.equal((await api.get(`/api/customers/orders/${order.id}/tracking`).set("Authorization", `Bearer ${customer}`)).body.data.status, "Delivered");
@@ -170,15 +216,91 @@ test("order ownership, confirmation, rider assignment constraints, delivery work
     const report = await api.get(`/api/admin/reports/sales?period=${period}`).set("Authorization", `Bearer ${admin}`);
     assert.equal(report.status, 200);
     assert.equal(report.body.data.ordersCount, 2);
-    assert.equal(report.body.data.revenue, 61);
+    assert.equal(report.body.data.revenue, 1061);
     assert.ok(report.body.data.bestSellers.some((item) => item.menuItemId === "FOOD-015" && item.quantity === 2));
   }
   assert.equal((await api.get("/api/admin/reports/sales?period=year").set("Authorization", `Bearer ${admin}`)).status, 400);
 });
 
+test("customer order retries with the same idempotency key return one order", async () => {
+  const customer = await login("customer/login", "olivia.bennett@email.test", "CustomerDemo123");
+  const key = crypto.randomUUID();
+  const body = {
+    idempotencyKey: key,
+    items: [{ menuItemId: "FOOD-015", quantity: 2, price: 0.01 }],
+    deliveryAddress: "1 Market Street, San Francisco",
+    paymentMethod: "Cash",
+    subtotal: 0.02,
+    deliveryFee: 0.01,
+    total: 0.03
+  };
+  const requests = await Promise.all([1, 2].map(() =>
+    api.post("/api/customers/orders").set("Authorization", `Bearer ${customer}`).send(body)));
+
+  assert.deepEqual(requests.map((response) => response.status), [201, 201]);
+  assert.equal(requests[0].body.data.id, requests[1].body.data.id);
+  assert.equal(requests[0].body.data.items[0].unitPrice, 14.5);
+  assert.equal(requests[0].body.data.subtotal, 29);
+  assert.equal(requests[0].body.data.deliveryFee, 500);
+  assert.equal(requests[0].body.data.total, 529);
+  assert.equal(requests[1].body.data.total, 529);
+  assert.equal(app.locals.repository.state.orders.length, 1);
+});
+
+test("customer retry returns the original order after its menu item becomes unavailable", async () => {
+  const customer = await login("customer/login", "olivia.bennett@email.test", "CustomerDemo123");
+  const key = crypto.randomUUID();
+  const original = await makeOrder(customer, "FOOD-015", key);
+  app.locals.repository.updateMenuItem("FOOD-015", { available: false });
+
+  const retried = await makeOrder(customer, "FOOD-015", key);
+
+  assert.equal(retried.id, original.id);
+  assert.equal(retried.total, original.total);
+  assert.equal(retried.subtotal, original.subtotal);
+  assert.equal(retried.deliveryFee, 500);
+  assert.equal(app.locals.repository.state.orders.length, 1);
+});
+
+test("another customer cannot reuse an existing order idempotency key", async () => {
+  const customer = await login("customer/login", "olivia.bennett@email.test", "CustomerDemo123");
+  const key = crypto.randomUUID();
+  const original = await makeOrder(customer, "FOOD-015", key);
+  const otherRegistration = await api.post("/api/auth/customer/register").send({
+    name: "Second Customer", email: "idempotency.customer@email.test",
+    phone: "+14155550197", password: "Password123"
+  });
+  assert.equal(otherRegistration.status, 201);
+
+  const conflict = await api.post("/api/customers/orders")
+    .set("Authorization", `Bearer ${otherRegistration.body.data.token}`)
+    .send({
+      idempotencyKey: key,
+      items: [{ menuItemId: "FOOD-015", quantity: 2 }],
+      deliveryAddress: "1 Market Street, San Francisco",
+      paymentMethod: "Cash"
+    });
+
+  assert.equal(conflict.status, 409);
+  assert.equal(conflict.body.error.code, "ORDER_IDEMPOTENCY_CONFLICT");
+  assert.equal(conflict.body.data, undefined);
+  assert.equal(app.locals.repository.state.orders.length, 1);
+  assert.equal(app.locals.repository.state.orders[0].id, original.id);
+});
+
+test("customer registration accepts phone numbers with spaces, parentheses, and hyphens", async () => {
+  const response = await api.post("/api/auth/customer/register").send({
+    name: "Formatted Phone", email: "formatted.phone@email.test",
+    phone: "+1 (415) 555-0182", password: "Password123"
+  });
+
+  assert.equal(response.status, 201);
+  assert.equal(response.body.data.user.phone, "+1 (415) 555-0182");
+});
+
 test("cancellation releases assigned rider and off-duty rider cannot be assigned", async () => {
   const customer = await login("customer/login", "olivia.bennett@email.test", "CustomerDemo123");
-  const admin = await login("admin/login", "admin@quickbite.test", "QuickBiteAdmin123");
+  const admin = await loginAdmin();
   const order = await makeOrder(customer);
   await api.patch(`/api/admin/orders/${order.id}/status`).set("Authorization", `Bearer ${admin}`).send({ status: "Confirmed" });
   await api.post(`/api/admin/orders/${order.id}/assign`).set("Authorization", `Bearer ${admin}`).send({ riderId: "RID-208" });
@@ -199,7 +321,7 @@ test("cancellation releases assigned rider and off-duty rider cannot be assigned
 });
 
 test("inventory adjustments, notifications, menu administration, and input validation", async () => {
-  const admin = await login("admin/login", "admin@quickbite.test", "QuickBiteAdmin123");
+  const admin = await loginAdmin();
   const stock = await api.post("/api/admin/inventory/ING-021/adjust").set("Authorization", `Bearer ${admin}`).send({ quantityChange: 3 });
   assert.equal(stock.body.data.quantity, 27);
   assert.equal((await api.post("/api/admin/inventory/ING-021/adjust").set("Authorization", `Bearer ${admin}`).send({ quantityChange: -999 })).status, 400);
@@ -230,7 +352,7 @@ test("inventory adjustments, notifications, menu administration, and input valid
 });
 
 test("admin CRUD hashes passwords and refuses unsafe mass assignment", async () => {
-  const admin = await login("admin/login", "admin@quickbite.test", "QuickBiteAdmin123");
+  const admin = await loginAdmin();
   const customer = await api.post("/api/admin/customers").set("Authorization", `Bearer ${admin}`).send({
     name: "Managed Customer", email: "managed.customer@email.test", phone: "+14155550177", password: "CustomerDemo123"
   });
@@ -251,12 +373,19 @@ test("admin CRUD hashes passwords and refuses unsafe mass assignment", async () 
     jobTitle: "Barista", accessRole: "Staff", password: "EmployeeDemo123"
   });
   assert.equal(employee.status, 201);
+  assert.equal(employee.body.data.username, "new.employee");
   assert.equal(employee.body.data.passwordHash, undefined);
   assert.equal(employee.body.data.password, undefined);
   assert.doesNotMatch(JSON.stringify(employee.body), /password(?:_hash|Hash)/i);
   assert.equal(employee.body.data.joined, new Date().toISOString().slice(0, 10));
   assert.equal(employee.body.data.status, "Active");
   assert.equal(employee.body.data.shift, "Day");
+  const duplicateUsername = await api.post("/api/admin/employees").set("Authorization", `Bearer ${admin}`).send({
+    name: "Duplicate Username", username: "NEW.EMPLOYEE", email: "another.employee@email.test",
+    phone: "+14155550189", jobTitle: "Barista", password: "EmployeeDemo123"
+  });
+  assert.equal(duplicateUsername.status, 409);
+  assert.equal(duplicateUsername.body.error.code, "USERNAME_IN_USE");
   const badProfile = await api.patch(`/api/admin/employees/${employee.body.data.id}`).set("Authorization", `Bearer ${admin}`).send({
     name: "Changed", email: "new.employee@email.test", phone: "+14155550188", jobTitle: "Barista", password: "plain-text"
   });

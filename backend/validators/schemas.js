@@ -44,6 +44,10 @@ const schema = {
   createOrder(req) {
     if (!bodyObject(req)) return [{ field: "body", message: "Must be a JSON object." }];
     const errors = [];
+    if (typeof req.body.idempotencyKey !== "string" ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(req.body.idempotencyKey)) {
+      errors.push({ field: "idempotencyKey", message: "A valid order request ID is required." });
+    }
     if (!Array.isArray(req.body.items) || req.body.items.length < 1 || req.body.items.length > 30) errors.push({ field: "items", message: "Provide between 1 and 30 order items." });
     else req.body.items.forEach((item, index) => {
       if (!item || typeof item.menuItemId !== "string") errors.push({ field: `items.${index}.menuItemId`, message: "Menu item ID is required." });

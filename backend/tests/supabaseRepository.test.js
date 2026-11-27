@@ -16,6 +16,7 @@ class MockQuery {
   update(values) { this.operation = "update"; this.values = values; return this; }
   delete() { this.operation = "delete"; return this; }
   eq(column, value) { this.filters.push([column, value]); return this; }
+  ilike(column, value) { this.filters.push(["ilike", column, value]); return this; }
   or(filters) { this.filters.push(["or", filters]); return this; }
   in(column, values) { this.filters.push([column, values]); return this; }
   order(column, options) { this.orderBy = [column, options]; return this; }
@@ -46,6 +47,7 @@ test("profile fields map to the supplied snake_case columns", async () => {
   const row = {
     id: "00000000-0000-4000-8000-000000000001",
     role: "employee",
+    username: "manager.test",
     access_role: "Manager",
     name: "Test Employee",
     email: "manager@example.test",
@@ -72,6 +74,7 @@ test("profile fields map to the supplied snake_case columns", async () => {
   const created = await repository.createUser({
     id: row.id,
     role: "employee",
+    username: row.username,
     accessRole: "Manager",
     name: row.name,
     email: row.email,
@@ -83,6 +86,7 @@ test("profile fields map to the supplied snake_case columns", async () => {
   const user = await repository.getUserById(row.id);
 
   assert.equal(created.accessRole, "Manager");
+  assert.equal(created.username, row.username);
   assert.equal(created.passwordHash, row.password_hash);
   assert.equal(user.accessRole, "Manager");
   assert.equal(user.passwordHash, "hashed-password");
@@ -91,8 +95,49 @@ test("profile fields map to the supplied snake_case columns", async () => {
   assert.equal(user.phone, null);
   assert.deepEqual(client.queries[1].filters, [["id", row.id]]);
   assert.equal(client.queries[0].values.access_role, "Manager");
+  assert.equal(client.queries[0].values.username, row.username);
   assert.equal(client.queries[0].values.password_hash, row.password_hash);
   assert.equal(client.queries[0].values.job_title, "Manager");
+});
+
+test("Admin usernames are looked up case-insensitively", async () => {
+  const row = { id: "admin-1", role: "admin", username: "quickbite.admin", email: null, active: true };
+  const client = mockClient(() => ({ data: row, error: null }));
+  const repository = new SupabaseRepository(client);
+
+  const user = await repository.getUserByUsername("QUICKBITE.ADMIN");
+
+  assert.equal(user.username, row.username);
+  assert.deepEqual(client.queries[0].filters, [["ilike", "username", "QUICKBITE.ADMIN"]]);
+});
+
+test("Admin password updates require the existing active admin profile and change only its hash", async () => {
+  const profileId = "admin-1";
+  const client = mockClient((query) => ({
+    data: {
+      id: profileId,
+      role: "admin",
+      username: "admin",
+      active: true,
+      password_hash: query.values.password_hash
+    },
+    error: null
+  }));
+  const repository = new SupabaseRepository(client);
+
+  const updated = await repository.updateAdminPassword(profileId, "new-hash");
+
+  assert.equal(client.queries[0].operation, "update");
+  assert.deepEqual(client.queries[0].values, { password_hash: "new-hash" });
+  assert.deepEqual(client.queries[0].filters, [
+    ["id", profileId],
+    ["role", "admin"],
+    ["active", true],
+    ["ilike", "username", "admin"]
+  ]);
+  assert.equal(updated.role, "admin");
+  assert.equal(updated.active, true);
+  assert.equal(updated.passwordHash, "new-hash");
 });
 
 test("menu prices and order numerics are returned as numbers; identity child IDs are database generated", async () => {
@@ -102,7 +147,9 @@ test("menu prices and order numerics are returned as numbers; identity child IDs
     customer_name: "Test Customer",
     customer_phone: null,
     delivery_address: "1 Test Street",
-    total: "29.00",
+    subtotal: "29.00",
+    delivery_fee: "500.00",
+    total: "529.00",
     status: "Pending",
     rider_id: null,
     payment_method: "Cash",
@@ -130,7 +177,9 @@ test("menu prices and order numerics are returned as numbers; identity child IDs
     customerName: orderRow.customer_name,
     customerPhone: "",
     deliveryAddress: orderRow.delivery_address,
-    total: 29,
+    subtotal: 29,
+    deliveryFee: 500,
+    total: 529,
     status: "Pending",
     riderId: null,
     paymentMethod: "Cash",
@@ -141,11 +190,16 @@ test("menu prices and order numerics are returned as numbers; identity child IDs
   });
 
   assert.equal(menuItem.price, 14.5);
-  assert.equal(order.total, 29);
+  assert.equal(order.subtotal, 29);
+  assert.equal(order.deliveryFee, 500);
+  assert.equal(order.total, 529);
   assert.equal(order.items[0].unitPrice, 14.5);
   assert.equal(order.statusHistory[0].by, orderRow.customer_id);
   assert.equal(client.rpcCalls.length, 1);
   assert.equal(client.rpcCalls[0].name, "quickbite_create_order_atomic");
+  assert.equal(client.rpcCalls[0].args.p_order.subtotal, 29);
+  assert.equal(client.rpcCalls[0].args.p_order.delivery_fee, 500);
+  assert.equal(client.rpcCalls[0].args.p_order.total, 529);
   assert.deepEqual(client.rpcCalls[0].args.p_items, [{
     menu_item_id: "menu-1", name: "Meal", quantity: 2, unit_price: 14.5, line_total: 29
   }]);
@@ -168,7 +222,7 @@ test("atomic order RPC failures stop before any follow-up order reads", async ()
   try {
     await assert.rejects(repository.createOrder({
       id: "order-1", customerId: "customer-1", customerName: "Customer", customerPhone: "",
-      deliveryAddress: "1 Main Street", total: 2, status: "Pending", riderId: null,
+      deliveryAddress: "1 Main Street", subtotal: 2, deliveryFee: 500, total: 502, status: "Pending", riderId: null,
       paymentMethod: "Cash", createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
       items: [{ menuItemId: "menu-1", name: "Meal", quantity: 1, unitPrice: 2, lineTotal: 2 }],
       statusHistory: [{ status: "Pending", at: "2026-01-01T00:00:00Z", by: "customer-1" }]
@@ -187,6 +241,8 @@ test("atomic order update RPC includes expected status and only the new history 
     customer_name: "Customer",
     customer_phone: "",
     delivery_address: "1 Main Street",
+    subtotal: "2.00",
+    delivery_fee: "0.00",
     total: "2.00",
     status: "Pending",
     rider_id: null,
@@ -233,6 +289,8 @@ test("insufficient-stock RPC failures return a safe conflict without exposing da
     customer_name: "Customer",
     customer_phone: "",
     delivery_address: "1 Main Street",
+    subtotal: "2.00",
+    delivery_fee: "0.00",
     total: "2.00",
     status: "Pending",
     rider_id: null,

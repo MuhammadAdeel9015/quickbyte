@@ -6,6 +6,7 @@ class Repository {
   getUserByUsername() { throw new Error("Repository.getUserByUsername must be implemented."); }
   createUser() { throw new Error("Repository.createUser must be implemented."); }
   updateUser() { throw new Error("Repository.updateUser must be implemented."); }
+  updateAdminPassword() { throw new Error("Repository.updateAdminPassword must be implemented."); }
   deleteUser() { throw new Error("Repository.deleteUser must be implemented."); }
   listMenuCategories() { throw new Error("Repository.listMenuCategories must be implemented."); }
   listMenu() { throw new Error("Repository.listMenu must be implemented."); }

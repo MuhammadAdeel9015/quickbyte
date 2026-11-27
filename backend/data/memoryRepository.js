@@ -18,13 +18,33 @@ class MemoryRepository extends Repository {
 
   listUsers(predicate = () => true) { return this.state.users.filter(predicate).map(clone); }
   getUserById(id) { return clone(this.state.users.find((item) => item.id === id) || null); }
-  getUserByEmail(email) { return clone(this.state.users.find((item) => item.email.toLowerCase() === email.toLowerCase()) || null); }
-  createUser(user) { this.state.users.push(clone(user)); return clone(user); }
+  getUserByEmail(email) { return clone(this.state.users.find((item) => typeof item.email === "string" && item.email.toLowerCase() === email.toLowerCase()) || null); }
+  getUserByUsername(username) {
+    const normalized = String(username || "").trim().toLowerCase();
+    return clone(this.state.users.find((item) => item.username?.toLowerCase() === normalized) || null);
+  }
+  createUser(user) {
+    if (user.username && this.state.users.some((item) => item.username?.toLowerCase() === user.username.toLowerCase())) {
+      throw new AppError(409, "Username is already in use.", "USERNAME_IN_USE");
+    }
+    this.state.users.push(clone(user));
+    return clone(user);
+  }
   updateUser(id, changes) {
     const index = this.state.users.findIndex((item) => item.id === id);
     if (index < 0) return null;
+    if (changes.username && this.state.users.some((item) => item.id !== id && item.username?.toLowerCase() === changes.username.toLowerCase())) {
+      throw new AppError(409, "Username is already in use.", "USERNAME_IN_USE");
+    }
     this.state.users[index] = { ...this.state.users[index], ...clone(changes) };
     return clone(this.state.users[index]);
+  }
+  updateAdminPassword(id, passwordHash) {
+    const user = this.state.users.find((item) =>
+      item.id === id && item.role === "admin" && item.active === true &&
+      typeof item.username === "string" && item.username.trim().toLowerCase() === "admin");
+    if (!user) return null;
+    return this.updateUser(id, { passwordHash });
   }
   deleteUser(id) {
     const index = this.state.users.findIndex((item) => item.id === id);
@@ -56,12 +76,22 @@ class MemoryRepository extends Repository {
 
   listOrders(predicate = () => true) { return this.state.orders.filter(predicate).map(clone); }
   getOrder(id) { return clone(this.state.orders.find((item) => item.id === id) || null); }
-  createOrder(order) { this.state.orders.push(clone(order)); return clone(order); }
+  createOrder(order) {
+    const existing = this.state.orders.find((item) => item.id === order.id);
+    if (existing) {
+      if (existing.customerId !== order.customerId) {
+        throw new AppError(409, "This order request ID has already been used.", "ORDER_IDEMPOTENCY_CONFLICT");
+      }
+      return clone(existing);
+    }
+    this.state.orders.push(clone(order));
+    return clone(order);
+  }
   updateOrder(id, changes) {
     const index = this.state.orders.findIndex((item) => item.id === id);
     if (index < 0) return null;
     const current = this.state.orders[index];
-    if (current.status !== "Pending" && ["items", "customerId", "customerName", "customerPhone", "deliveryAddress", "total", "paymentMethod"].some((key) => key in changes)) {
+    if (current.status !== "Pending" && ["items", "customerId", "customerName", "customerPhone", "deliveryAddress", "subtotal", "deliveryFee", "total", "paymentMethod"].some((key) => key in changes)) {
       throw new AppError(409, "An order cannot be modified after preparation has started.", "ORDER_PREPARATION_STARTED");
     }
     if (current.riderId && changes.riderId && current.riderId !== changes.riderId) {

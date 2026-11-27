@@ -1,5 +1,6 @@
 const { AppError } = require("../utils/errors");
 
+const DELIVERY_FEE = 500;
 const CUSTOMER_TRANSITIONS = { Pending: ["Cancelled"], Confirmed: ["Cancelled"] };
 const RIDER_TRANSITIONS = {
   Assigned: ["Accepted", "Rejected"],
@@ -13,16 +14,26 @@ class OrderService {
   constructor(repository) { this.repository = repository; }
 
   async create(customer, input) {
+    const existing = await this.repository.getOrder(input.idempotencyKey);
+    if (existing) {
+      if (existing.customerId !== customer.id) {
+        throw new AppError(409, "This order request ID has already been used.", "ORDER_IDEMPOTENCY_CONFLICT");
+      }
+      return existing;
+    }
+
     const lines = await Promise.all(input.items.map(async (line) => {
       const menuItem = await this.repository.getMenuItem(line.menuItemId);
       if (!menuItem || !menuItem.available) throw new AppError(400, `Menu item ${line.menuItemId} is unavailable.`, "INVALID_ORDER_ITEM");
       return { menuItemId: menuItem.id, name: menuItem.name, quantity: line.quantity, unitPrice: menuItem.price, lineTotal: Number((menuItem.price * line.quantity).toFixed(2)) };
     }));
-    const total = Number(lines.reduce((sum, line) => sum + line.lineTotal, 0).toFixed(2));
+    const subtotal = Number(lines.reduce((sum, line) => sum + line.lineTotal, 0).toFixed(2));
+    const deliveryFee = DELIVERY_FEE;
+    const total = Number((subtotal + deliveryFee).toFixed(2));
     return this.repository.createOrder({
-      id: this.repository.nextId("QB"), customerId: customer.id, customerName: customer.name,
+      id: input.idempotencyKey, customerId: customer.id, customerName: customer.name,
       customerPhone: customer.phone || "", deliveryAddress: input.deliveryAddress.trim(),
-      items: lines, total, status: "Pending", riderId: null,
+      items: lines, subtotal, deliveryFee, total, status: "Pending", riderId: null,
       paymentMethod: input.paymentMethod || "Cash", createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(), statusHistory: [{ status: "Pending", at: new Date().toISOString(), by: customer.id }]
     });

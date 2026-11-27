@@ -308,6 +308,7 @@ class RiderApiService {
       customerPhone: _optionalString(order['customerPhone']),
       address: _optionalString(order['deliveryAddress']),
       items: items,
+      subtotal: _number(order['subtotal'] ?? order['total'], 'order subtotal'),
       amount: _number(order['total'], 'order total'),
       status: _string(order['status'], 'order status'),
       createdAt: history

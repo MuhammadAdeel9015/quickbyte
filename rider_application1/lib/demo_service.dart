@@ -23,6 +23,7 @@ class DeliveryOrder {
     required this.customerPhone,
     required this.address,
     required this.items,
+    required this.subtotal,
     required this.amount,
     required this.status,
     this.createdAt,
@@ -34,6 +35,7 @@ class DeliveryOrder {
   final String customerPhone;
   final String address;
   final List<String> items;
+  final double subtotal;
   final double amount;
   final String status;
   final DateTime? createdAt;
@@ -46,6 +48,7 @@ class DeliveryOrder {
         customerPhone: customerPhone,
         address: address,
         items: items,
+        subtotal: subtotal,
         amount: amount,
         status: status ?? this.status,
         createdAt: createdAt ?? this.createdAt,
@@ -122,7 +125,8 @@ class DemoRiderService {
           customerPhone: '+92 300 1234567',
           address: '742 Oak Street, Gulberg',
           items: const ['Cappuccino × 2', 'Chocolate Croissant × 1'],
-          amount: 1260,
+          subtotal: 1260,
+          amount: 1760,
           status: 'Assigned',
         ),
         DeliveryOrder(
@@ -131,7 +135,8 @@ class DemoRiderService {
           customerPhone: '+92 321 7654321',
           address: '120 Pine Avenue, Model Town',
           items: const ['Iced Latte × 1', 'Club Sandwich × 1'],
-          amount: 980,
+          subtotal: 980,
+          amount: 1480,
           status: 'Assigned',
           paymentMethod: 'Online',
         ),
@@ -145,6 +150,7 @@ class DemoRiderService {
           customerPhone: '+92 333 9876543',
           address: 'Garden Town',
           items: const ['Flat White × 1'],
+          subtotal: 520,
           amount: 520,
           status: 'Delivered',
           createdAt: DateTime(_now.year, _now.month, _now.day),
@@ -224,11 +230,11 @@ class DemoRiderService {
           (order) =>
               order.createdAt != null && !order.createdAt!.isBefore(from),
         )
-        .fold(0, (total, order) => total + order.amount);
+        .fold(0, (total, order) => total + order.subtotal);
     return RiderStatistics(
-      todayEarnings: earningsSince(today),
-      weekEarnings: earningsSince(weekStart),
-      monthEarnings: earningsSince(monthStart),
+      todayEarnings: earningsSince(today) * 0.1,
+      weekEarnings: earningsSince(weekStart) * 0.1,
+      monthEarnings: earningsSince(monthStart) * 0.1,
       completedOrders: _history.length,
       activeOrders: _orders.where((order) => order.status != 'Assigned').length,
       cashToCollect: _orders

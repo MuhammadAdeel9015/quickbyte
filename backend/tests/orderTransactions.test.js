@@ -1,26 +1,41 @@
 const { beforeEach, test } = require("node:test");
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const bcrypt = require("bcryptjs");
 const request = require("supertest");
 const { createApp } = require("../app");
 
 let app;
 let api;
+let adminPassword;
 
-beforeEach(() => {
+beforeEach(async () => {
   app = createApp();
   api = request(app);
+  adminPassword = crypto.randomBytes(24).toString("base64url");
+  app.locals.repository.updateUser("ADM-001", {
+    passwordHash: await bcrypt.hash(adminPassword, 10),
+    active: true
+  });
 });
 
-async function login(path, email, password) {
-  const response = await api.post(`/api/auth/${path}`).send({ email, password });
+async function login(path, identifier, password) {
+  const credentials = path === "admin/login"
+    ? { username: identifier, password }
+    : { email: identifier, password };
+  const response = await api.post(`/api/auth/${path}`).send(credentials);
   assert.equal(response.status, 200);
   return response.body.data.token;
+}
+
+async function loginAdmin() {
+  return login("admin/login", "LOCAL-TEST-ADMIN", adminPassword);
 }
 
 async function createOrder(customerToken, quantity = 2) {
   const response = await api.post("/api/customers/orders")
     .set("Authorization", `Bearer ${customerToken}`)
-    .send({ items: [{ menuItemId: "FOOD-015", quantity }], deliveryAddress: "1 Market Street" });
+    .send({ idempotencyKey: crypto.randomUUID(), items: [{ menuItemId: "FOOD-015", quantity }], deliveryAddress: "1 Market Street" });
   assert.equal(response.status, 201);
   return response.body.data;
 }
@@ -38,8 +53,13 @@ function addRecipe({ stock = 24, required = 2 } = {}) {
 test("order confirmation deducts recipe stock and records one transaction per ingredient", async () => {
   addRecipe();
   const customerToken = await login("customer/login", "olivia.bennett@email.test", "CustomerDemo123");
-  const adminToken = await login("admin/login", "admin@quickbite.test", "QuickBiteAdmin123");
+  const adminToken = await loginAdmin();
   const order = await createOrder(customerToken, 3);
+
+  assert.equal(order.subtotal, 43.5);
+  assert.equal(order.deliveryFee, 500);
+  assert.equal(order.total, 543.5);
+  assert.equal(order.items[0].lineTotal, 43.5);
 
   const confirmed = await api.patch(`/api/admin/orders/${order.id}/status`)
     .set("Authorization", `Bearer ${adminToken}`).send({ status: "Confirmed" });
@@ -62,8 +82,11 @@ test("order confirmation deducts recipe stock and records one transaction per in
 test("retrying the same confirmation is idempotent and does not append another history row", async () => {
   addRecipe({ stock: 12, required: 2 });
   const customerToken = await login("customer/login", "olivia.bennett@email.test", "CustomerDemo123");
-  const adminToken = await login("admin/login", "admin@quickbite.test", "QuickBiteAdmin123");
+  const adminToken = await loginAdmin();
   const order = await createOrder(customerToken, 2);
+  assert.equal(order.subtotal, 29);
+  assert.equal(order.deliveryFee, 500);
+  assert.equal(order.total, 529);
 
   const first = await api.patch(`/api/admin/orders/${order.id}/status`)
     .set("Authorization", `Bearer ${adminToken}`).send({ status: "Confirmed" });
@@ -81,7 +104,7 @@ test("retrying the same confirmation is idempotent and does not append another h
 test("insufficient inventory leaves order, history, stock, and transaction log unchanged", async () => {
   addRecipe({ stock: 3, required: 2 });
   const customerToken = await login("customer/login", "olivia.bennett@email.test", "CustomerDemo123");
-  const adminToken = await login("admin/login", "admin@quickbite.test", "QuickBiteAdmin123");
+  const adminToken = await loginAdmin();
   const order = await createOrder(customerToken, 2);
 
   const response = await api.patch(`/api/admin/orders/${order.id}/status`)
@@ -105,7 +128,7 @@ test("insufficient stock on a later recipe line rolls back every earlier stock d
   repository.state.inventory.find((item) => item.id === "ING-019").quantity = 20;
   repository.state.inventory.find((item) => item.id === "ING-021").quantity = 3;
   const customerToken = await login("customer/login", "olivia.bennett@email.test", "CustomerDemo123");
-  const adminToken = await login("admin/login", "admin@quickbite.test", "QuickBiteAdmin123");
+  const adminToken = await loginAdmin();
   const order = await createOrder(customerToken, 2);
 
   const response = await api.patch(`/api/admin/orders/${order.id}/status`)
@@ -121,7 +144,7 @@ test("insufficient stock on a later recipe line rolls back every earlier stock d
 test("order creation failure does not persist an order and status-write failure does not alter stock", async () => {
   addRecipe({ stock: 20, required: 2 });
   const customerToken = await login("customer/login", "olivia.bennett@email.test", "CustomerDemo123");
-  const adminToken = await login("admin/login", "admin@quickbite.test", "QuickBiteAdmin123");
+  const adminToken = await loginAdmin();
   const repository = app.locals.repository;
 
   const createOrderOriginal = repository.createOrder.bind(repository);
@@ -130,7 +153,7 @@ test("order creation failure does not persist an order and status-write failure 
   repository.createOrder = () => { throw new Error("simulated atomic create failure"); };
   const failedCreation = await api.post("/api/customers/orders")
     .set("Authorization", `Bearer ${customerToken}`)
-    .send({ items: [{ menuItemId: "FOOD-015", quantity: 1 }], deliveryAddress: "1 Market Street" });
+    .send({ idempotencyKey: crypto.randomUUID(), items: [{ menuItemId: "FOOD-015", quantity: 1 }], deliveryAddress: "1 Market Street" });
   repository.createOrder = createOrderOriginal;
 
   assert.equal(failedCreation.status, 500);
@@ -152,7 +175,7 @@ test("order creation failure does not persist an order and status-write failure 
 
 test("orders reject content edits after confirmation and cannot be reassigned to another rider", async () => {
   const customerToken = await login("customer/login", "olivia.bennett@email.test", "CustomerDemo123");
-  const adminToken = await login("admin/login", "admin@quickbite.test", "QuickBiteAdmin123");
+  const adminToken = await loginAdmin();
   const order = await createOrder(customerToken, 1);
 
   assert.equal((await api.patch(`/api/admin/orders/${order.id}/status`)
@@ -163,11 +186,16 @@ test("orders reject content edits after confirmation and cannot be reassigned to
 
   await assert.rejects(repositoryOrderUpdate(order.id), (error) =>
     error.code === "ORDER_PREPARATION_STARTED");
+  await assert.rejects(repositoryAmountUpdate(order.id), (error) =>
+    error.code === "ORDER_PREPARATION_STARTED");
   await assert.rejects(repositoryRiderReassignment(order.id), (error) =>
     error.code === "RIDER_ALREADY_ASSIGNED");
 
   async function repositoryOrderUpdate(orderId) {
     return app.locals.repository.updateOrder(orderId, { deliveryAddress: "2 Market Street" });
+  }
+  async function repositoryAmountUpdate(orderId) {
+    return app.locals.repository.updateOrder(orderId, { subtotal: 1, deliveryFee: 500, total: 501 });
   }
   async function repositoryRiderReassignment(orderId) {
     return app.locals.repository.updateOrder(orderId, { riderId: "RID-207" });

@@ -1,4 +1,5 @@
 const bcrypt = require("bcryptjs");
+const crypto = require("node:crypto");
 
 const hash = (password) => bcrypt.hashSync(password, 10);
 const now = () => new Date().toISOString();
@@ -10,8 +11,8 @@ function createSeedData() {
       { id: "CUS-1042", role: "customer", name: "Olivia Bennett", email: "olivia.bennett@email.test", phone: "+1 (415) 555-0182", address: "742 Oak Street, San Francisco", passwordHash: hash("CustomerDemo123"), active: true, createdAt: now() },
       { id: "RID-208", role: "rider", name: "Daniel Brooks", email: "daniel.brooks@quickbite.test", phone: "+1 (415) 555-0141", passwordHash: hash("RiderDemo123"), active: true, availability: "Available", vehicle: "E-bike", deliveries: 0, createdAt: now() },
       { id: "RID-207", role: "rider", name: "Sofia Garcia", email: "sofia.garcia@quickbite.test", phone: "+1 (415) 555-0176", passwordHash: hash("RiderDemo123"), active: true, availability: "Available", vehicle: "Scooter", deliveries: 0, createdAt: now() },
-      { id: "ADM-001", role: "admin", accessRole: "Super Admin", name: "Alex Morgan", email: "admin@quickbite.test", phone: "", passwordHash: hash("QuickBiteAdmin123"), active: true, createdAt: now() },
-      { id: "EMP-027", role: "employee", accessRole: "Manager", name: "Chloe Nguyen", email: "chloe.n@email.test", phone: "+1 (415) 555-0180", jobTitle: "Store manager", shift: "Day", status: "Active", joined: "2023-12-01", passwordHash: hash("ManagerDemo123"), active: true, createdAt: now() }
+      { id: "ADM-001", role: "admin", accessRole: "Super Admin", name: "Local test admin", username: "local-test-admin", email: null, phone: "", passwordHash: hash(crypto.randomBytes(32).toString("base64url")), active: false, createdAt: now() },
+      { id: "EMP-027", role: "employee", accessRole: "Manager", name: "Chloe Nguyen", username: "chloe.n", email: "chloe.n@email.test", phone: "+1 (415) 555-0180", jobTitle: "Store manager", shift: "Day", status: "Active", joined: "2023-12-01", passwordHash: hash("ManagerDemo123"), active: true, createdAt: now() }
     ],
     menu: [
       { id: "FOOD-015", name: "Garden Avocado Bowl", category: "Healthy bowls", price: 14.5, description: "Creamy avocado, quinoa, greens and lemon tahini.", image: "", available: true },

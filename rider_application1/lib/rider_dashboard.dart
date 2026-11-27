@@ -367,6 +367,7 @@ class _RiderDashboardState extends State<RiderDashboard> {
   Widget _buildHomeOrderCard(DeliveryOrder order) {
     final isAssigned = order.status.toLowerCase() == 'assigned';
     final next = DeliveryWorkflow.nextStatus(order.status);
+    final amountLabel = order.paymentMethod == 'Cash' ? 'Cash to collect' : 'Order total';
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.all(12),
@@ -442,7 +443,7 @@ class _RiderDashboardState extends State<RiderDashboard> {
             children: [
               Expanded(
                 child: Text(
-                  'PKR ${order.amount.toStringAsFixed(2)}',
+                  '$amountLabel: PKR ${order.amount.toStringAsFixed(2)}',
                   style: const TextStyle(
                     color: primaryOrange,
                     fontSize: 20,

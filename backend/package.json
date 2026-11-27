@@ -8,6 +8,7 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "admin:provision": "node scripts/provision-admin.js",
+    "admin:reset-password": "node scripts/reset-admin-password.js",
     "test": "node --require ./tests/setup.js --test"
   },
   "engines": {

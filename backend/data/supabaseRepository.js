@@ -17,7 +17,9 @@ const ORDER_COLUMNS = {
   customerName: "customer_name",
   customerPhone: "customer_phone",
   deliveryAddress: "delivery_address",
+  deliveryFee: "delivery_fee",
   riderId: "rider_id",
+  subtotal: "subtotal",
   paymentMethod: "payment_method",
   createdAt: "created_at",
   updatedAt: "updated_at"
@@ -97,7 +99,7 @@ function toEmployeeAttendance(row) {
 function toOrder(row, items = [], statusHistory = []) {
   if (!row) return null;
   return {
-    ...numberFields(unmapFields(row, ORDER_COLUMNS), ["total"]),
+    ...numberFields(unmapFields(row, ORDER_COLUMNS), ["subtotal", "deliveryFee", "total"]),
     items: items.map((item) => numberFields({
       menuItemId: item.menu_item_id,
       name: item.name,
@@ -185,6 +187,21 @@ class SupabaseRepository extends Repository {
 
   async updateUser(id, changes) {
     const row = await this.run("update profile", this.client.from("profiles").update(mapFields(changes, USER_COLUMNS)).eq("id", id).select("*").maybeSingle());
+    return toUser(row);
+  }
+
+  async updateAdminPassword(id, passwordHash) {
+    const row = await this.run(
+      "update admin password",
+      this.client.from("profiles")
+        .update({ password_hash: passwordHash })
+        .eq("id", id)
+        .eq("role", "admin")
+        .eq("active", true)
+        .ilike("username", "admin")
+        .select("*")
+        .maybeSingle()
+    );
     return toUser(row);
   }
 

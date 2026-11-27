@@ -29,10 +29,9 @@ For browser clients, list allowed origins as comma-separated URLs in `CORS_ORIGI
 | Customer | `olivia.bennett@email.test` | `CustomerDemo123` |
 | Rider | `daniel.brooks@quickbite.test` | `RiderDemo123` |
 | Rider | `sofia.garcia@quickbite.test` | `RiderDemo123` |
-| Super Admin | `admin@quickbite.test` | `QuickBiteAdmin123` |
-| Manager | `chloe.n@email.test` | `ManagerDemo123` |
+| Manager | `chloe.n` | `ManagerDemo123` |
 
-Seed and newly-created passwords are bcrypt-hashed. For development, send `Authorization: Bearer <token>` on protected requests. The logout endpoint is stateless: clients discard their token; JWT revocation is not implemented.
+There is no default Admin login. Provision a persistent Admin username before use. Seed and newly-created passwords are bcrypt-hashed. For development, send `Authorization: Bearer <token>` on protected requests. The logout endpoint is stateless: clients discard their token; JWT revocation is not implemented.
 
 ## API endpoints
 
@@ -45,7 +44,7 @@ All endpoints are prefixed with `/api`. Protected write/read resources require a
 | POST | `/auth/customer/register` | Public |
 | POST | `/auth/customer/login` | Public |
 | POST | `/auth/rider/login` | Public |
-| POST | `/auth/admin/login` | Public (admins and employees) |
+| POST | `/auth/admin/login` | Public (username/password for admins and employees) |
 | GET | `/auth/me` | Any authenticated user |
 | POST | `/auth/logout` | Any authenticated user |
 
@@ -135,12 +134,20 @@ Order tracking uses REST polling. Socket.IO was not needed for this phase.
 
 For Vercel, configure the project root as this `backend` directory and set `NODE_ENV=production`, `JWT_SECRET`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, and an explicit `CORS_ORIGINS` allowlist in the Vercel project settings. `api/index.js` exports the Express app without starting an HTTP listener; `vercel.json` routes requests to that handler. Keep `server.js` for local development.
 
+Apply `supabase/migrations/20261114000100_admin_usernames.sql` to the verified production `profiles` schema before deploying username authentication. Back up the database, inspect current usernames/email constraints, apply the migration in Supabase SQL Editor, and verify `profiles.username`, its lower-case unique index, and the non-admin email check before deploying. The migration backfills Admin/Employee usernames from existing email local-parts and allows null email only for Admin rows; customer and rider email requirements are preserved.
+
+Provision the first persistent administrator from this directory with `npm run admin:provision` in an interactive PowerShell/terminal. Set `DATA_PROVIDER=supabase`, `SUPABASE_URL`, and `SUPABASE_SECRET_KEY` in the backend environment first; production deployments also require `NODE_ENV=production` and a valid `JWT_SECRET`. The CLI requests a unique Admin username, display name, and hidden password confirmation and stores only a bcrypt hash. Provisioning is create-only: an already-used username is rejected without changing its account or password, and non-admin accounts are never promoted. It does not expose an unauthenticated account-creation API.
+
+The static Admin and Customer frontends have no process-environment substitution. Both Customer HTML pages and the Admin page must use the same `quickbite-api-base-url` ending in `/api`; do not put backend secrets in these pages. Add the exact deployed Admin and Customer website origins to `CORS_ORIGINS` in the backend's Vercel project settings. The Customer hosting origin is not declared in this repository; the API host is not the Customer website origin.
+
 Order creation and status changes use the `quickbite_create_order_atomic` and `quickbite_update_order_atomic` Postgres functions to commit order, items, history, and confirmation-time inventory deductions in one database transaction. Install `supabase/migrations/20261107000100_atomic_orders_and_inventory.sql` in the Supabase SQL editor before deploying the backend update. This additive migration creates only the two RPC functions and their execution grants; it does not alter table definitions. The backend does not apply the migration automatically.
+
+Customer order creation requires a client-generated UUID `idempotencyKey`. The backend uses it as the order ID and recalculates item prices from the current menu. Reusing the same key for the same customer returns the original order; using it for a different customer is rejected. For Supabase deployments, review and apply `supabase/migrations/20261125000100_idempotent_order_creation.sql` before deploying this behavior. It updates only the atomic order-creation function and its service-role grant; it is not run automatically.
 
 Inventory confirmation deducts recipe quantities from `inventory_items`, records each deduction in `inventory_transactions`, and locks the order and stock rows to prevent duplicate deduction and overselling on concurrent confirmations. Repeated confirmation of an already-confirmed order is idempotent. The schema stores an order's rider in one scalar `rider_id`; atomic order updates reject changing a non-null rider assignment to a different rider. Order contents are not editable through existing API routes, and the database RPC rejects attempts to change order content after confirmation.
 
 ## Tests and limitations
 
-Run `npm.cmd test` for the Node built-in test runner and Supertest API tests. Tests cover registration/login, protected and role-restricted routes, menu retrieval, ownership, assignment guards, rider workflow and availability, sales periods, inventory, menu CRUD, notifications, validation, and safe account creation.
+Run `npm.cmd test` for the Node built-in test runner and Supertest API tests. Tests cover registration/login, protected and role-restricted routes, menu retrieval, customer order submission and retry safety, Admin order retrieval, frontend order/status mapping, cart retention on checkout failure, ownership, assignment guards, rider workflow and availability, sales periods, inventory, menu CRUD, notifications, validation, and safe account creation. Tests use the in-memory provider and do not access production Supabase data.
 
-The Supabase RPC migration must be applied before using these atomic order operations; otherwise order creation and status updates through Supabase will fail explicitly. Automated tests cover the in-memory workflow and repository RPC payload/error handling; they do not execute the Postgres migration against the live project. There is no password reset, refresh/revocation mechanism, rate limiting, payment processing, or real-time push tracking. Do not expose demo credentials or the development secret in a deployed system.
+The initial atomic-order RPC migration must be applied before using these order operations through Supabase. The idempotency migration must also be applied before deploying the client retry-safe order creation flow; neither migration runs automatically. Automated tests cover the in-memory workflow and repository RPC payload/error handling; they do not execute Postgres migrations against a live project. There is no password reset, refresh/revocation mechanism, rate limiting, payment processing, or real-time push tracking. Do not expose demo credentials or the development secret in a deployed system.

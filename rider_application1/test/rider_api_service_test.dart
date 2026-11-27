@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+
+import 'package:login_application1/demo_service.dart';
 import 'package:login_application1/rider_api_service.dart';
 
 class MemoryTokenStore implements SessionTokenStore {
@@ -48,7 +50,9 @@ Map<String, dynamic> order({
       'lineTotal': 12,
     },
   ],
-  'total': 12,
+  'subtotal': 12,
+  'deliveryFee': 500,
+  'total': 512,
   'status': status,
   'riderId': 'RID-208',
   'paymentMethod': 'Cash',
@@ -62,6 +66,14 @@ http.Response jsonResponse(Object body, {int statusCode = 200}) =>
 void main() {
   const baseUrl = 'https://api.test/api';
   late MemoryTokenStore tokenStore;
+
+  test('demo rider fees are collected but excluded from commission', () async {
+    final service = DemoRiderService()..reset();
+    final statistics = await service.statistics();
+
+    expect(statistics.cashToCollect, 1760);
+    expect(statistics.todayEarnings, 52);
+  });
 
   setUp(() {
     tokenStore = MemoryTokenStore();
@@ -210,7 +222,8 @@ void main() {
     expect(assigned.single.status, 'Assigned');
     expect(assigned.single.address, '1 Market Street, San Francisco');
     expect(assigned.single.items, ['Iced Matcha Latte × 2']);
-    expect(assigned.single.amount, 12);
+    expect(assigned.single.subtotal, 12);
+    expect(assigned.single.amount, 512);
     expect(history.single.status, 'Delivered');
     expect(
       history.single.createdAt,
@@ -269,7 +282,7 @@ void main() {
             'month': {'deliveries': 3, 'earnings': 3.6},
             'completedDeliveries': 3,
             'activeDeliveries': 1,
-            'cashToCollect': 12,
+            'cashToCollect': 512,
           },
         }),
       ),
@@ -282,7 +295,7 @@ void main() {
     expect(statistics.monthEarnings, 3.6);
     expect(statistics.completedOrders, 3);
     expect(statistics.activeOrders, 1);
-    expect(statistics.cashToCollect, 12);
+    expect(statistics.cashToCollect, 512);
   });
 
   test(

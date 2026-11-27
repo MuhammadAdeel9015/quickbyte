@@ -32,6 +32,7 @@ class OrdersPage extends StatelessWidget {
   Widget _buildOrderCard(DeliveryOrder order, {bool history = false}) {
     final isAssigned = order.status.toLowerCase() == 'assigned';
     final nextStatus = DeliveryWorkflow.nextStatus(order.status);
+    final amountLabel = order.paymentMethod == 'Cash' ? 'Cash to collect' : 'Order total';
     return Container(
       margin: const EdgeInsets.only(bottom: 15),
       padding: const EdgeInsets.all(12),
@@ -74,7 +75,7 @@ class OrdersPage extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  'PKR ${order.amount.toStringAsFixed(2)}',
+                  '$amountLabel: PKR ${order.amount.toStringAsFixed(2)}',
                   style: const TextStyle(color: primaryOrange, fontSize: 19, fontWeight: FontWeight.bold),
                 ),
               ),
