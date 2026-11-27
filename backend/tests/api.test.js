@@ -356,6 +356,7 @@ test("admin CRUD hashes passwords and refuses unsafe mass assignment", async () 
   const customer = await api.post("/api/admin/customers").set("Authorization", `Bearer ${admin}`).send({
     name: "Managed Customer", email: "managed.customer@email.test", phone: "+14155550177", password: "CustomerDemo123"
   });
+
   assert.equal(customer.status, 201);
   const changedCustomer = await api.patch(`/api/admin/customers/${customer.body.data.id}`).set("Authorization", `Bearer ${admin}`).send({ name: "Updated Customer" });
   assert.equal(changedCustomer.body.data.name, "Updated Customer");
@@ -394,4 +395,58 @@ test("admin CRUD hashes passwords and refuses unsafe mass assignment", async () 
     .set("Authorization", `Bearer ${admin}`).send({ accessRole: "Manager" });
   assert.equal(assignedRole.body.data.accessRole, "Manager");
   assert.equal((await api.delete(`/api/admin/employees/${employee.body.data.id}`).set("Authorization", `Bearer ${admin}`)).status, 204);
+});
+
+test("Admin-created Rider credentials are hashed, unique, and compatible with Rider login", async () => {
+  const riderInput = {
+    name: "New Rider",
+    email: "new.rider@quickbite.test",
+    phone: "+923001234567",
+    vehicle: "Bicycle",
+    password: "RiderSecure123"
+  };
+
+  assert.equal((await api.post("/api/admin/riders").send(riderInput)).status, 401);
+  const customer = await login("customer/login", "olivia.bennett@email.test", "CustomerDemo123");
+  assert.equal((await api.post("/api/admin/riders").set("Authorization", `Bearer ${customer}`).send(riderInput)).status, 403);
+
+  const admin = await loginAdmin();
+  const created = await api.post("/api/admin/riders").set("Authorization", `Bearer ${admin}`).send(riderInput);
+  assert.equal(created.status, 201);
+  assert.equal(created.body.data.email, riderInput.email);
+  assert.equal(created.body.data.passwordHash, undefined);
+  assert.equal(created.body.data.password, undefined);
+
+  const storedRider = app.locals.repository.getUserById(created.body.data.id);
+  assert.notEqual(storedRider.passwordHash, riderInput.password);
+  assert.equal(await bcrypt.compare(riderInput.password, storedRider.passwordHash), true);
+
+  const riderLogin = await api.post("/api/auth/rider/login").send({
+    email: riderInput.email,
+    password: riderInput.password
+  });
+  assert.equal(riderLogin.status, 200);
+  assert.equal(riderLogin.body.data.user.role, "rider");
+
+  const duplicate = await api.post("/api/admin/riders").set("Authorization", `Bearer ${admin}`).send({
+    ...riderInput,
+    name: "Duplicate Rider",
+    email: "NEW.RIDER@quickbite.test"
+  });
+  assert.equal(duplicate.status, 409);
+  assert.equal(duplicate.body.error.code, "EMAIL_IN_USE");
+
+  const weakPassword = await api.post("/api/admin/riders").set("Authorization", `Bearer ${admin}`).send({
+    ...riderInput,
+    email: "weak.password@quickbite.test",
+    password: "short"
+  });
+  assert.equal(weakPassword.status, 400);
+
+  const oversizedUtf8Password = await api.post("/api/admin/riders").set("Authorization", `Bearer ${admin}`).send({
+    ...riderInput,
+    email: "long.password@quickbite.test",
+    password: "é".repeat(37)
+  });
+  assert.equal(oversizedUtf8Password.status, 400);
 });

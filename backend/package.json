@@ -9,6 +9,7 @@
     "dev": "node --watch server.js",
     "admin:provision": "node scripts/provision-admin.js",
     "admin:reset-password": "node scripts/reset-admin-password.js",
+    "seed:menu": "node scripts/seed-sample-menu.js",
     "test": "node --require ./tests/setup.js --test"
   },
   "engines": {

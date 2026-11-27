@@ -202,7 +202,12 @@ const schema = {
     if (requiredString(req.body, "name", 2, 100)) errors.push({ field: "name", message: "Name must be 2–100 characters." });
     if (emailInvalid(req.body.email)) errors.push({ field: "email", message: "A valid email is required." });
     if (typeof req.body.phone !== "string" || !phonePattern.test(req.body.phone.trim())) errors.push({ field: "phone", message: "A valid phone number is required." });
-    if (req.method === "POST" && (typeof req.body.password !== "string" || req.body.password.length < 8 || req.body.password.length > 72)) errors.push({ field: "password", message: "Password must be 8–72 characters." });
+    if (req.method === "POST" && (
+      typeof req.body.password !== "string" ||
+      req.body.password.length < 8 ||
+      req.body.password.length > 72 ||
+      Buffer.byteLength(req.body.password, "utf8") > 72
+    )) errors.push({ field: "password", message: "Password must be 8–72 characters and no more than 72 UTF-8 bytes." });
     if (req.body.vehicle !== undefined && !["E-bike", "Scooter", "Bicycle", "Car"].includes(req.body.vehicle)) errors.push({ field: "vehicle", message: "Vehicle type is invalid." });
     return errors;
   },

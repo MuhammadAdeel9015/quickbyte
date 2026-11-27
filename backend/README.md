@@ -20,6 +20,8 @@ The API listens on `http://localhost:4000` by default. `GET /health` reports whe
 
 Local development uses the in-memory repository by default. To use Supabase locally, set `DATA_PROVIDER=supabase` and configure `SUPABASE_URL` and `SUPABASE_SECRET_KEY` in the backend `.env` file. The secret key is server-only; never put it in browser code, Flutter apps, source control, or API responses.
 
+To add the sample customer menu to the existing Supabase tables, configure those server-side Supabase values and run `npm.cmd run seed:menu` from this directory. The operation inserts missing categories and uses stable menu-item IDs with conflict-ignore behavior, so rerunning it does not duplicate or overwrite seeded menu items. It does not create or alter tables and requires no migration.
+
 For browser clients, list allowed origins as comma-separated URLs in `CORS_ORIGINS`. An empty list permits all origins for local development; set an explicit allowlist for deployment.
 
 ## Demo accounts

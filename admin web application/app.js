@@ -740,8 +740,11 @@
   function openForm(type, id = "") {
     const record = id ? (state[type] || []).find((item) => item.id === id) : null;
     const title = `${record ? "Edit" : "Add"} ${type === "menu" ? "food item" : type === "inventory" ? "ingredient" : type.slice(0, -1)}`;
-    const fields = formFields(type, record || {});
-    $("#modalRoot").innerHTML = `<div class="modal-backdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div class="modal-head"><div><h2 id="modalTitle">${title}</h2><p>Changes are saved to this browser’s demo data.</p></div><button class="modal-close" data-modal-close aria-label="Close">×</button></div><form id="recordForm" data-type="${type}" data-id="${id}"><div class="modal-body"><div class="form-grid">${fields}</div><p id="formError" class="field-error"></p></div><div class="modal-foot"><button type="button" class="button button-secondary button-small" data-modal-close>Cancel</button><button type="submit" class="button button-primary button-small">Save changes</button></div></form></section></div>`;
+    const fields = formFields(type, record || {}, !id);
+    const description = type === "riders" && !id
+      ? "Create a Rider account that can sign in to the Rider app."
+      : "Changes are saved to this browser’s demo data.";
+    $("#modalRoot").innerHTML = `<div class="modal-backdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div class="modal-head"><div><h2 id="modalTitle">${title}</h2><p>${description}</p></div><button class="modal-close" data-modal-close aria-label="Close">×</button></div><form id="recordForm" data-type="${type}" data-id="${id}"><div class="modal-body"><div class="form-grid">${fields}</div><p id="formError" class="field-error"></p></div><div class="modal-foot"><button type="button" class="button button-secondary button-small" data-modal-close>Cancel</button><button type="submit" class="button button-primary button-small">Save changes</button></div></form></section></div>`;
   }
 
   function textField(name, label, value = "", options = {}) {
@@ -751,7 +754,10 @@
     const placeholder = options.placeholder ? ` placeholder="${escapeHtml(options.placeholder)}"` : "";
     const min = options.min !== undefined ? ` min="${options.min}"` : "";
     const step = options.step !== undefined ? ` step="${options.step}"` : "";
-    return `<div class="form-field${full}"><label for="field-${name}">${label}${required ? " *" : ""}</label><input id="field-${name}" name="${name}" type="${type}" value="${escapeHtml(value)}"${placeholder}${min}${step} ${required}></div>`;
+    const minLength = options.minLength !== undefined ? ` minlength="${options.minLength}"` : "";
+    const maxLength = options.maxLength !== undefined ? ` maxlength="${options.maxLength}"` : "";
+    const autocomplete = options.autocomplete ? ` autocomplete="${escapeHtml(options.autocomplete)}"` : "";
+    return `<div class="form-field${full}"><label for="field-${name}">${label}${required ? " *" : ""}</label><input id="field-${name}" name="${name}" type="${type}" value="${escapeHtml(value)}"${placeholder}${min}${step}${minLength}${maxLength}${autocomplete} ${required}></div>`;
   }
 
   function selectField(name, label, value, choices, full = false) {
@@ -762,23 +768,51 @@
     return `<div class="form-field full"><label for="field-${name}">${label} *</label><textarea id="field-${name}" name="${name}" required>${escapeHtml(value)}</textarea></div>`;
   }
 
-  function formFields(type, item = {}) {
+  function formFields(type, item = {}, isNew = false) {
     if (type === "customers") return `${textField("name", "Full name", item.name)}${textField("email", "Email address", item.email, { type: "email" })}${textField("phone", "Phone number", item.phone)}${selectField("status", "Status", item.status || "Active", ["Active", "Inactive"])}${textField("orders", "Total orders", item.orders ?? 0, { type: "number", min: 0 })}${textField("spend", "Total spent (PKR)", item.spend ?? 0, { type: "number", min: 0, step: ".01" })}`;
+    if (type === "riders" && isNew) return `${textField("name", "Full name", item.name)}${textField("email", "Email address", item.email, { type: "email" })}${textField("phone", "Phone number", item.phone)}${textField("password", "Password", "", { type: "password", minLength: 8, maxLength: 72, autocomplete: "new-password" })}${textField("confirmPassword", "Confirm password", "", { type: "password", minLength: 8, maxLength: 72, autocomplete: "new-password" })}${selectField("vehicle", "Vehicle", item.vehicle || "E-bike", ["E-bike", "Scooter", "Bicycle", "Car"])}`;
     if (type === "riders") return `${textField("name", "Full name", item.name)}${textField("email", "Email address", item.email, { type: "email" })}${textField("phone", "Phone number", item.phone)}${selectField("vehicle", "Vehicle", item.vehicle || "E-bike", ["E-bike", "Scooter", "Bicycle", "Car"])}${selectField("availability", "Availability", item.availability || "Available", ["Available", "On delivery", "Off duty"])}${selectField("status", "Account status", item.status || "Active", ["Active", "Inactive"])}${textField("deliveries", "Completed deliveries", item.deliveries ?? 0, { type: "number", min: 0 })}${textField("rating", "Rider rating (0–5)", item.rating ?? 5, { type: "number", min: 0, step: ".1" })}`;
     if (type === "employees") return `${textField("name", "Full name", item.name)}${textField("email", "Email address", item.email, { type: "email" })}${textField("phone", "Phone number", item.phone)}${selectField("role", "Job role", item.role || "Chef", ["Store manager", "Kitchen lead", "Chef", "Kitchen assistant", "Cashier", "Customer service"])}${selectField("accessRole", "Portal access role", item.accessRole || "Staff", roleDefinitions.map((role) => role.name))}${selectField("shift", "Shift", item.shift || "Morning", ["Morning", "Day", "Evening", "Night"])}${selectField("status", "Status", item.status || "Active", ["Active", "On leave", "Inactive"])}${textField("joined", "Start date", item.joined || dateString(), { type: "date" })}`;
-    if (type === "menu") return `${textField("name", "Food name", item.name)}${selectField("category", "Category", item.category || "Burgers", ["Burgers", "Healthy bowls", "Pasta", "Wraps", "Desserts", "Drinks", "Sides"])}${textField("price", "Price (PKR)", item.price ?? "", { type: "number", min: 0, step: ".01" })}${textField("image", "Image URL (optional)", item.image || "", { required: false, placeholder: "https://example.com/image.jpg" })}${textField("emoji", "Food icon", item.emoji || "🍽️", { required: false })}${selectField("available", "Availability", item.available === false ? "Unavailable" : "Available", ["Available", "Unavailable"])}${textField("sold", "Units sold", item.sold ?? 0, { type: "number", min: 0 })}${textareaField("description", "Description", item.description || "")}`;
+    if (type === "menu") return `${textField("name", "Food name", item.name)}${selectField("category", "Category", item.category || "Burgers", ["Burgers", "Pizza", "Pakistani Food", "Healthy bowls", "Pasta", "Wraps", "Desserts", "Drinks", "Sides"])}${textField("price", "Price (PKR)", item.price ?? "", { type: "number", min: 0, step: ".01" })}${textField("image", "Image URL (optional)", item.image || "", { required: false, placeholder: "https://example.com/image.jpg" })}${textField("emoji", "Food icon", item.emoji || "🍽️", { required: false })}${selectField("available", "Availability", item.available === false ? "Unavailable" : "Available", ["Available", "Unavailable"])}${textField("sold", "Units sold", item.sold ?? 0, { type: "number", min: 0 })}${textareaField("description", "Description", item.description || "")}`;
     if (type === "inventory") return `${textField("name", "Ingredient name", item.name)}${selectField("category", "Category", item.category || "Produce", ["Produce", "Dairy & eggs", "Meat & poultry", "Pantry", "Beverages", "Other"])}${textField("quantity", "Current quantity", item.quantity ?? 0, { type: "number", min: 0 })}${textField("minimum", "Minimum stock level", item.minimum ?? 1, { type: "number", min: 0 })}${textField("unit", "Unit (e.g. kg, pieces)", item.unit || "pieces")}${textField("supplier", "Supplier", item.supplier)}${textField("updated", "Last updated", item.updated || "Today")}`;
     return "";
   }
 
-  function submitRecordForm(event) {
+  async function submitRecordForm(event) {
     event.preventDefault();
     const form = $("#recordForm");
     const type = form.dataset.type;
     const id = form.dataset.id;
     const data = Object.fromEntries(new FormData(form).entries());
-    const error = validateRecord(type, data);
+    const isNew = !id;
+    const error = validateRecord(type, data, isNew);
     if (error) { $("#formError").textContent = error; return; }
+    if (type === "riders" && isNew) {
+      const submitButton = form.querySelector('button[type="submit"]');
+      submitButton.disabled = true;
+      try {
+        const rider = await apiRequest("/admin/riders", {
+          method: "POST",
+          authenticated: true,
+          body: {
+            name: data.name.trim(),
+            email: data.email.trim(),
+            phone: data.phone.trim(),
+            vehicle: data.vehicle,
+            password: data.password
+          }
+        });
+        state.riders.unshift(QuickBiteAdminOrders.mapRider({ ...rider, rating: 5 }));
+        closeModal();
+        renderPage();
+        toast("Rider account created. They can now sign in to the Rider app.");
+      } catch (requestError) {
+        $("#formError").textContent = requestError.message || "Unable to create the Rider account.";
+      } finally {
+        submitButton.disabled = false;
+      }
+      return;
+    }
     convertRecord(type, data);
     const records = state[type];
     if (id) {
@@ -798,9 +832,14 @@
     toast(`${type === "menu" ? "Food item" : type.slice(0, -1)} ${id ? "updated" : "added"}.`);
   }
 
-  function validateRecord(type, data) {
+  function validateRecord(type, data, isNew = false) {
     if (!data.name?.trim()) return "Please enter a name.";
     if (data.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) return "Enter a valid email address.";
+    if (type === "riders" && isNew) {
+      if (typeof data.password !== "string" || data.password.length < 8 || data.password.length > 72 ||
+          new TextEncoder().encode(data.password).length > 72) return "Password must be 8–72 characters and no more than 72 UTF-8 bytes.";
+      if (data.password !== data.confirmPassword) return "Passwords do not match.";
+    }
     if (type === "menu" && Number(data.price) < 0) return "Price cannot be negative.";
     if (type === "riders" && (Number(data.rating) < 0 || Number(data.rating) > 5)) return "Rating must be between 0 and 5.";
     if (type === "inventory" && Number(data.minimum) < 0) return "Minimum stock cannot be negative.";
