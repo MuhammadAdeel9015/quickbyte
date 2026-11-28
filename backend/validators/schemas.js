@@ -144,6 +144,18 @@ const schema = {
     if ("comment" in req.body && (typeof req.body.comment !== "string" || req.body.comment.length > 2000)) errors.push({ field: "comment", message: "Comment must be a string up to 2000 characters." });
     return errors;
   },
+  supportMessage(req) {
+    if (!bodyObject(req)) return [{ field: "body", message: "Must be a JSON object." }];
+    const errors = rejectUnknown(req.body, ["message"]);
+    if (typeof req.body.message !== "string" || !req.body.message.trim() || req.body.message.trim().length > 2000) {
+      errors.push({ field: "message", message: "Message must contain 1–2000 characters." });
+    }
+    return errors;
+  },
+  supportMessagesQuery(req) {
+    return req.query.after === undefined || isTimestamp(req.query.after)
+      ? [] : [{ field: "after", message: "After must be a valid ISO timestamp." }];
+  },
   employeeRecordId(parameter) {
     return (req) => Number.isSafeInteger(Number(req.params[parameter])) && Number(req.params[parameter]) > 0
       ? [] : [{ field: parameter, message: `${parameter} must be a positive integer.` }];

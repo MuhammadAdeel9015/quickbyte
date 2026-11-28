@@ -1,7 +1,7 @@
 const { AppError } = require("../utils/errors");
 const { publicUser } = require("../utils/sanitize");
 
-function customerController({ repository, orderService, customerFeedbackService }) {
+function customerController({ repository, orderService, customerFeedbackService, supportChatService }) {
   return {
     profile: async (req, res) => res.json({ data: publicUser(await repository.getUserById(req.user.id)) }),
     updateProfile: async (req, res) => {
@@ -28,7 +28,11 @@ function customerController({ repository, orderService, customerFeedbackService 
     deleteFeedback: async (req, res) => {
       await customerFeedbackService.delete(req.params.feedbackId, req.user);
       res.status(204).end();
-    }
+    },
+    supportMessages: async (req, res) => res.json({ data: await supportChatService.customerMessages(req.user, req.query.after) }),
+    sendSupportMessage: async (req, res) => res.status(201).json({
+      data: await supportChatService.sendCustomerMessage(req.user, req.body.message)
+    })
   };
 }
 

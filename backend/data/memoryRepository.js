@@ -8,6 +8,7 @@ class MemoryRepository extends Repository {
   constructor(seed = createSeedData()) {
     super();
     this.state = seed;
+    this.state.supportMessages ||= [];
   }
 
   nextId(prefix) {
@@ -49,6 +50,9 @@ class MemoryRepository extends Repository {
   deleteUser(id) {
     const index = this.state.users.findIndex((item) => item.id === id);
     if (index < 0) return false;
+    if (this.state.users[index].role === "customer") {
+      this.state.supportMessages = this.state.supportMessages.filter((message) => message.customerId !== id);
+    }
     this.state.users.splice(index, 1);
     return true;
   }
@@ -174,6 +178,63 @@ class MemoryRepository extends Repository {
     if (index < 0) return false;
     this.state.notifications.splice(index, 1);
     return true;
+  }
+
+  listSupportMessages(customerId, after) {
+    return this.state.supportMessages
+      .filter((message) => message.customerId === customerId && (!after || message.createdAt >= after))
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || String(a.id).localeCompare(String(b.id)))
+      .map(clone);
+  }
+  createSupportMessage(message) {
+    const saved = {
+      id: this.nextId("MSG"),
+      ...clone(message),
+      createdAt: new Date().toISOString(),
+      readAt: null
+    };
+    this.state.supportMessages.push(saved);
+    return clone(saved);
+  }
+  markSupportMessagesRead(customerId, senderRole, messageIds) {
+    if (!messageIds.length) return 0;
+    const requestedIds = new Set(messageIds);
+    const readAt = new Date().toISOString();
+    let updated = 0;
+    this.state.supportMessages = this.state.supportMessages.map((message) => {
+      if (message.customerId !== customerId || message.senderRole !== senderRole || !requestedIds.has(message.id) || message.readAt) return message;
+      updated += 1;
+      return { ...message, readAt };
+    });
+    return updated;
+  }
+  listSupportConversations() {
+    const conversations = new Map();
+    for (const message of this.state.supportMessages) {
+      const current = conversations.get(message.customerId);
+      if (!current) {
+        conversations.set(message.customerId, {
+          customerId: message.customerId,
+          lastMessage: message.body,
+          lastMessageAt: message.createdAt,
+          unreadCount: message.senderRole === "customer" && !message.readAt ? 1 : 0
+        });
+        continue;
+      }
+      if (message.createdAt >= current.lastMessageAt) {
+        current.lastMessage = message.body;
+        current.lastMessageAt = message.createdAt;
+      }
+      if (message.senderRole === "customer" && !message.readAt) current.unreadCount += 1;
+    }
+    return [...conversations.values()]
+      .map((conversation) => {
+        const customer = this.state.users.find((user) => user.id === conversation.customerId);
+        return customer ? { ...conversation, customerName: customer.name, customerEmail: customer.email } : null;
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt))
+      .map(clone);
   }
 
   listFeedback(predicate = () => true) { return this.state.feedback.filter(predicate).map(clone); }

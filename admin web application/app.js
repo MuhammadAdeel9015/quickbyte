@@ -11,14 +11,14 @@
   };
   const activeOrder = (order) => !["Delivered", "Rejected", "Cancelled"].includes(order.status);
   const roleDefinitions = [
-    { name: "Super Admin", description: "Full demo access to every portal area.", permissions: ["Dashboard", "Orders", "Customers", "Riders", "Employees", "Menu", "Inventory", "Reports", "Notifications"] },
-    { name: "Manager", description: "Day-to-day operations, menu and business reporting.", permissions: ["Dashboard", "Orders", "Customers", "Riders", "Menu", "Inventory", "Reports", "Notifications"] },
+    { name: "Super Admin", description: "Full demo access to every portal area.", permissions: ["Dashboard", "Orders", "Customers", "Riders", "Employees", "Menu", "Inventory", "Reports", "Notifications", "Support"] },
+    { name: "Manager", description: "Day-to-day operations, menu and business reporting.", permissions: ["Dashboard", "Orders", "Customers", "Riders", "Menu", "Inventory", "Reports", "Notifications", "Support"] },
     { name: "Staff", description: "Limited operational view for order and menu work.", permissions: ["Dashboard", "Orders", "Menu", "Inventory"] }
   ];
   const pageNames = {
     dashboard: "Dashboard", orders: "Orders", customers: "Customers", riders: "Riders",
     employees: "Employees", roles: "Roles & access", menu: "Menu management", inventory: "Inventory",
-    reports: "Sales & reports", notifications: "Notifications"
+    reports: "Sales & reports", notifications: "Notifications", support: "Support messages"
   };
   const seed = {
     customers: [
@@ -88,6 +88,17 @@
   let currentAdmin = null;
   let orderRefreshTimer = null;
   let orderRefreshInFlight = null;
+  let supportRefreshTimer = null;
+  let supportRefreshInFlight = false;
+  let supportConversations = [];
+  let supportActiveCustomerId = "";
+  let supportMessages = [];
+  let supportMessagesCustomerId = "";
+  let supportMessagesLoaded = false;
+  let supportMessagesRequestVersion = 0;
+  let supportError = "";
+  let supportDraft = "";
+  let supportReplyInFlight = false;
   let ordersLoadError = "";
   let ordersLoading = false;
   let lastOrdersRefresh = null;
@@ -148,6 +159,7 @@
     $$(".sidebar-user .user-meta b, .top-profile > div:nth-child(2) b").forEach((element) => { element.textContent = name; });
     $$(".sidebar-user .user-meta span, .top-profile > div:nth-child(2) span").forEach((element) => { element.textContent = role; });
     $$(".sidebar-user .avatar, .top-profile .avatar").forEach((element) => { element.textContent = initials(name); });
+    $('[data-page="support"]')?.classList.toggle("is-hidden", !["Super Admin", "Manager"].includes(user.accessRole));
   }
 
   function init() {
@@ -160,6 +172,7 @@
     $("#pageContent").addEventListener("click", handlePageClick);
     $("#pageContent").addEventListener("input", handleSearchInput);
     $("#pageContent").addEventListener("change", handlePageChange);
+    $("#pageContent").addEventListener("submit", handlePageSubmit);
     $("#modalRoot").addEventListener("click", handleModalClick);
     $("#modalRoot").addEventListener("submit", submitRecordForm);
     $("#logoutButton").addEventListener("click", logout);
@@ -215,6 +228,11 @@
         throw new Error("This account is not authorized for the Admin portal.");
       }
       currentAdmin = user;
+      supportConversations = [];
+      supportActiveCustomerId = "";
+      clearSupportMessages();
+      supportError = "";
+      supportDraft = "";
       state.orders = [];
       ordersLoadError = "";
       updateAdminIdentity(user);
@@ -222,6 +240,7 @@
       $("#appShell").classList.remove("is-hidden");
       navigate("dashboard");
       startOrderPolling();
+      startSupportPolling();
       toast(`Welcome back, ${user.name || user.username || user.email}!`);
     } catch (error) {
       accessToken = null;
@@ -237,9 +256,15 @@
 
   async function logout() {
     stopOrderPolling();
+    stopSupportPolling();
     const token = accessToken;
     accessToken = null;
     currentAdmin = null;
+    supportConversations = [];
+    supportActiveCustomerId = "";
+    clearSupportMessages();
+    supportError = "";
+    supportDraft = "";
     state.orders = [];
     ordersLoadError = "";
     if (token) {
@@ -261,6 +286,18 @@
   function stopOrderPolling() {
     if (orderRefreshTimer) window.clearInterval(orderRefreshTimer);
     orderRefreshTimer = null;
+  }
+
+  function startSupportPolling() {
+    stopSupportPolling();
+    supportRefreshTimer = window.setInterval(() => {
+      if (activePage === "support") refreshSupportInbox();
+    }, 10000);
+  }
+
+  function stopSupportPolling() {
+    if (supportRefreshTimer) window.clearInterval(supportRefreshTimer);
+    supportRefreshTimer = null;
   }
 
   async function refreshOrders(manual = false) {
@@ -317,6 +354,7 @@
     $("#breadcrumbCurrent").textContent = pageNames[page];
     renderPage();
     closeSidebar();
+    if (page === "support") refreshSupportInbox();
   }
 
   function handleNavigation(event) {
@@ -328,7 +366,8 @@
     const renderers = {
       dashboard: renderDashboard, customers: renderCustomers, riders: renderRiders,
       employees: renderEmployees, roles: renderRoles, menu: renderMenu, inventory: renderInventory,
-      orders: renderOrders, reports: renderReports, notifications: renderNotifications
+      orders: renderOrders, reports: renderReports, notifications: renderNotifications,
+      support: renderSupport
     };
     $("#pageContent").innerHTML = renderers[activePage]();
     updateCounts();
@@ -507,6 +546,38 @@
       <section class="notification-list">${state.notifications.map((item) => `<article class="notification-card ${item.read ? "" : "unread"}"><span class="notification-symbol">${notificationIcon(item.kind)}</span><div class="notification-copy"><h3>${escapeHtml(item.title)} ${item.read ? "" : '<span class="badge badge-blue">NEW</span>'}</h3><p>${escapeHtml(item.message)}</p><small>${escapeHtml(item.time)}</small></div><div class="notification-actions">${item.read ? "" : `<button class="button button-quiet button-small" data-action="mark-read" data-id="${item.id}">Mark read</button>`}<button class="row-action delete" title="Delete notification" data-action="delete-notification" data-id="${item.id}">×</button></div></article>`).join("") || emptyState("All caught up", "There are no notifications right now.")}</section>`;
   }
 
+  function renderSupport() {
+    const activeConversation = supportConversations.find((conversation) => conversation.customerId === supportActiveCustomerId);
+    const conversationCards = supportConversations.map((conversation) => `
+      <button class="support-conversation ${conversation.customerId === supportActiveCustomerId ? "active" : ""}" data-action="support-open" data-id="${escapeHtml(conversation.customerId)}">
+        <span class="support-conversation-head"><b>${escapeHtml(conversation.customerName || "Customer")}</b>${conversation.unreadCount ? `<span class="badge badge-blue">${conversation.unreadCount}</span>` : ""}</span>
+        <small>${escapeHtml(conversation.customerEmail || "")}</small>
+        <span class="support-preview">${escapeHtml(conversation.lastMessage || "")}</span>
+        <time>${escapeHtml(new Date(conversation.lastMessageAt).toLocaleString())}</time>
+      </button>`).join("");
+    const thread = activeConversation ? `
+      <section class="panel support-thread">
+        <div class="panel-head"><div><h2 class="panel-title">${escapeHtml(activeConversation.customerName || "Customer")}</h2><p class="panel-subtitle">${escapeHtml(activeConversation.customerEmail || "")}</p></div><span class="badge badge-green">Support conversation</span></div>
+        <div class="support-messages" aria-live="polite">${supportMessages.map((message) => `
+          <article class="support-message ${message.senderRole === "admin" ? "admin" : "customer"}">
+            <div class="support-message-meta"><b>${message.senderRole === "admin" ? "QuickBite Support" : escapeHtml(activeConversation.customerName || "Customer")}</b><time>${escapeHtml(new Date(message.createdAt).toLocaleString())}</time></div>
+            <p>${escapeHtml(message.body)}</p>
+          </article>`).join("") || '<div class="empty-state">No messages yet. Send a reply to start this conversation.</div>'}</div>
+        <form id="supportReplyForm" class="support-reply-form">
+          <textarea id="supportReply" name="message" rows="3" maxlength="2000" required placeholder="Write a reply…">${escapeHtml(supportDraft)}</textarea>
+          <button class="button button-primary" type="submit" ${supportReplyInFlight || !supportDraft.trim() ? "disabled" : ""}>${supportReplyInFlight ? "Sending…" : "Send reply"}</button>
+        </form>
+      </section>` : '<section class="panel support-thread"><div class="empty-state">Select a conversation to view messages and reply.</div></section>';
+
+    return `${pageHeading("Support messages", "Customer conversations and unread messages.")}
+      ${supportError ? `<div class="order-error" role="alert">${escapeHtml(supportError)}</div>` : ""}
+      <div class="support-layout">
+        <section class="panel support-inbox"><div class="panel-head"><div><h2 class="panel-title">Conversations</h2><p class="panel-subtitle">Refreshes automatically while this page is open.</p></div></div>
+          <div class="support-conversation-list">${conversationCards || '<div class="empty-state">No customer conversations yet.</div>'}</div>
+        </section>${thread}
+      </div>`;
+  }
+
   function notificationIcon(kind) {
     return ({ inventory: "▦", order: "▤", rider: "♧", sales: "↗", system: "✦" })[kind] || "✦";
   }
@@ -646,6 +717,7 @@
     else if (action === "mark-read") markRead(id);
     else if (action === "mark-all-read") markAllRead();
     else if (action === "delete-notification") deleteNotification(id);
+    else if (action === "support-open") openSupportConversation(id);
     else if (action === "show-low-stock") {
       inventoryFilter = "Low stock";
       const select = $('[data-filter="inventory"]');
@@ -660,9 +732,108 @@
   }
 
   function handleSearchInput(event) {
+    if (event.target.id === "supportReply") {
+      supportDraft = event.target.value;
+      const sendButton = $("#supportReplyForm button[type='submit']");
+      if (sendButton) sendButton.disabled = supportReplyInFlight || !supportDraft.trim();
+      return;
+    }
     if (!event.target.matches("[data-search]")) return;
     if (event.target.dataset.search === "orders") orderStatusFilter = $('[data-filter="orders"]')?.value || "All statuses";
     applyFilters();
+  }
+
+  async function handlePageSubmit(event) {
+    if (event.target.id !== "supportReplyForm") return;
+    event.preventDefault();
+    const message = supportDraft.trim();
+    if (!supportActiveCustomerId || !message || supportReplyInFlight) return;
+    supportReplyInFlight = true;
+    renderPage();
+    try {
+      await apiRequest(`/admin/support/conversations/${encodeURIComponent(supportActiveCustomerId)}/messages`, {
+        method: "POST",
+        body: { message },
+        authenticated: true
+      });
+      supportDraft = "";
+      await refreshSupportInbox();
+      toast("Reply sent.");
+    } catch (error) {
+      supportError = error.message || "Unable to send the support reply.";
+      toast(supportError, true);
+    } finally {
+      supportReplyInFlight = false;
+      if (activePage === "support") renderPage();
+    }
+  }
+
+  function openSupportConversation(customerId) {
+    if (!supportConversations.some((conversation) => conversation.customerId === customerId)) return;
+    supportActiveCustomerId = customerId;
+    supportDraft = "";
+    supportError = "";
+    clearSupportMessages(customerId);
+    renderPage();
+    refreshSupportMessages(customerId).then(() => {
+      if (activePage === "support") renderPage();
+    });
+  }
+
+  function clearSupportMessages(customerId = "") {
+    supportMessages = [];
+    supportMessagesCustomerId = customerId;
+    supportMessagesLoaded = false;
+    supportMessagesRequestVersion += 1;
+  }
+
+  function mergeSupportMessages(existing, incoming) {
+    const messagesById = new Map(existing.map((message) => [message.id, message]));
+    for (const message of incoming) messagesById.set(message.id, message);
+    return [...messagesById.values()].sort((a, b) =>
+      a.createdAt.localeCompare(b.createdAt) || String(a.id).localeCompare(String(b.id))
+    );
+  }
+
+  async function refreshSupportMessages(customerId) {
+    const hasLoadedConversation = supportMessagesLoaded && supportMessagesCustomerId === customerId;
+    const cursor = hasLoadedConversation ? supportMessages[supportMessages.length - 1]?.createdAt : "";
+    const requestVersion = ++supportMessagesRequestVersion;
+    const query = cursor ? `?after=${encodeURIComponent(cursor)}` : "";
+    try {
+      const messages = await apiRequest(`/admin/support/conversations/${encodeURIComponent(customerId)}/messages${query}`, {
+        authenticated: true
+      }) || [];
+      if (requestVersion !== supportMessagesRequestVersion || supportActiveCustomerId !== customerId) return false;
+      supportMessages = cursor ? mergeSupportMessages(supportMessages, messages) : messages;
+      supportMessagesCustomerId = customerId;
+      supportMessagesLoaded = true;
+      supportError = "";
+      return true;
+    } catch (error) {
+      if (requestVersion !== supportMessagesRequestVersion || supportActiveCustomerId !== customerId) return false;
+      supportError = error.message || "Unable to load support messages.";
+      return false;
+    }
+  }
+
+  async function refreshSupportInbox() {
+    if (!accessToken || supportRefreshInFlight) return;
+    supportRefreshInFlight = true;
+    try {
+      supportConversations = await apiRequest("/admin/support/conversations", { authenticated: true }) || [];
+      if (!supportConversations.some((conversation) => conversation.customerId === supportActiveCustomerId)) {
+        supportActiveCustomerId = supportConversations[0]?.customerId || "";
+        clearSupportMessages(supportActiveCustomerId);
+      }
+      if (supportActiveCustomerId) await refreshSupportMessages(supportActiveCustomerId);
+      else supportError = "";
+    } catch (error) {
+      supportError = error.message || "Unable to load support conversations.";
+    } finally {
+      supportRefreshInFlight = false;
+      if (activePage === "support") renderPage();
+    }
   }
 
   function handlePageChange(event) {
@@ -1035,8 +1206,10 @@
   function updateCounts() {
     const pending = state.orders.filter((order) => order.status === "Pending").length;
     const unread = state.notifications.filter((item) => !item.read).length;
+    const supportUnread = supportConversations.reduce((total, item) => total + Number(item.unreadCount || 0), 0);
     $("#pendingCount").textContent = pending;
     $("#unreadCount").textContent = unread;
+    $("#supportUnreadCount").textContent = supportUnread;
     $("#topUnreadDot").classList.toggle("is-hidden", unread === 0);
   }
 

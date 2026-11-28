@@ -72,6 +72,10 @@ function adminRoutes(services) {
   router.patch("/notifications/:id/read", requirePermission("notifications"), asyncHandler(controller.markNotification));
   router.delete("/notifications/:id", requirePermission("notifications"), asyncHandler(controller.deleteNotification));
 
+  router.get("/support/conversations", requirePermission("support"), asyncHandler(controller.supportConversations));
+  router.get("/support/conversations/:customerId/messages", requirePermission("support"), validate(schemas.supportMessagesQuery), asyncHandler(controller.supportMessages));
+  router.post("/support/conversations/:customerId/messages", requirePermission("support"), validate(schemas.supportMessage), asyncHandler(controller.sendSupportReply));
+
   router.use((req, res, next) => next(new AppError(404, "Admin API endpoint not found.", "NOT_FOUND")));
   return router;
 }

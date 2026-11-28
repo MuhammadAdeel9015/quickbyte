@@ -27,7 +27,7 @@ function employeeUsernameFromEmail(email) {
     .slice(0, 32);
 }
 
-function adminController({ repository, orderService, reportService, notificationService, inventoryService, employeeWorkforceService }) {
+function adminController({ repository, orderService, reportService, notificationService, inventoryService, employeeWorkforceService, supportChatService }) {
   const listByRole = async (role) => (await repository.listUsers((user) => user.role === role)).map(publicUser);
   return {
     dashboard: async (req, res) => res.json({ data: await reportService.dashboard() }),
@@ -198,7 +198,12 @@ function adminController({ repository, orderService, reportService, notification
     deleteNotification: async (req, res) => {
       if (!await notificationService.delete(req.params.id)) throw new AppError(404, "Notification not found.", "NOTIFICATION_NOT_FOUND");
       res.status(204).end();
-    }
+    },
+    supportConversations: async (req, res) => res.json({ data: await supportChatService.listConversations() }),
+    supportMessages: async (req, res) => res.json({ data: await supportChatService.adminMessages(req.params.customerId, req.query.after) }),
+    sendSupportReply: async (req, res) => res.status(201).json({
+      data: await supportChatService.sendAdminMessage(req.params.customerId, req.user, req.body.message)
+    })
   };
 }
 

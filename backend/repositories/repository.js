@@ -28,6 +28,10 @@ class Repository {
   createNotification() { throw new Error("Repository.createNotification must be implemented."); }
   updateNotification() { throw new Error("Repository.updateNotification must be implemented."); }
   deleteNotification() { throw new Error("Repository.deleteNotification must be implemented."); }
+  listSupportMessages() { throw new Error("Repository.listSupportMessages must be implemented."); }
+  createSupportMessage() { throw new Error("Repository.createSupportMessage must be implemented."); }
+  markSupportMessagesRead() { throw new Error("Repository.markSupportMessagesRead must be implemented."); }
+  listSupportConversations() { throw new Error("Repository.listSupportConversations must be implemented."); }
   listFeedback() { throw new Error("Repository.listFeedback must be implemented."); }
   listFeedbackForCustomer() { throw new Error("Repository.listFeedbackForCustomer must be implemented."); }
   getFeedback() { throw new Error("Repository.getFeedback must be implemented."); }

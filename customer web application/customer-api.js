@@ -159,7 +159,16 @@
         }),
       listOrders: (token) => request("/customers/orders", { token }),
       getOrder: (orderId, token) => request(`/customers/orders/${encodeURIComponent(orderId)}`, { token }),
-      getTracking: (orderId, token) => request(`/customers/orders/${encodeURIComponent(orderId)}/tracking`, { token })
+      getTracking: (orderId, token) => request(`/customers/orders/${encodeURIComponent(orderId)}/tracking`, { token }),
+      getSupportMessages: (token, after) => request(
+        `/customers/support/messages${after ? `?after=${encodeURIComponent(after)}` : ""}`,
+        { token }
+      ),
+      sendSupportMessage: (message, token) => request("/customers/support/messages", {
+        method: "POST",
+        token,
+        body: { message }
+      })
     };
   }
 

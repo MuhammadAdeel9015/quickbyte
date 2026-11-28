@@ -96,6 +96,29 @@ function toEmployeeAttendance(row) {
   return row ? unmapFields(row, EMPLOYEE_ATTENDANCE_COLUMNS) : null;
 }
 
+function toSupportMessage(row) {
+  return row ? {
+    id: row.id,
+    customerId: row.customer_id,
+    senderId: row.sender_id,
+    senderRole: row.sender_role,
+    body: row.body,
+    createdAt: row.created_at,
+    readAt: row.read_at
+  } : null;
+}
+
+function toSupportConversation(row) {
+  return {
+    customerId: row.customer_id,
+    customerName: row.customer_name,
+    customerEmail: row.customer_email,
+    lastMessage: row.last_message,
+    lastMessageAt: row.last_message_at,
+    unreadCount: Number(row.unread_count)
+  };
+}
+
 function toOrder(row, items = [], statusHistory = []) {
   if (!row) return null;
   return {
@@ -369,6 +392,46 @@ class SupabaseRepository extends Repository {
   async deleteNotification(id) {
     const rows = await this.run("delete notification", this.client.from("notifications").delete().eq("id", id).select("id"));
     return rows.length > 0;
+  }
+
+  async listSupportMessages(customerId, after) {
+    let query = this.client.from("support_messages").select("*").eq("customer_id", customerId);
+    if (after) query = query.gte("created_at", after);
+    const rows = await this.run(
+      "list support messages",
+      query.order("created_at", { ascending: true }).order("id", { ascending: true })
+    );
+    return rows.map(toSupportMessage);
+  }
+
+  async createSupportMessage(message) {
+    const row = await this.run("create support message", this.client.from("support_messages")
+      .insert({
+        customer_id: message.customerId,
+        sender_id: message.senderId,
+        sender_role: message.senderRole,
+        body: message.body
+      })
+      .select("*")
+      .single());
+    return toSupportMessage(row);
+  }
+
+  async markSupportMessagesRead(customerId, senderRole, messageIds) {
+    if (!messageIds.length) return 0;
+    const rows = await this.run("mark support messages read", this.client.from("support_messages")
+      .update({ read_at: new Date().toISOString() })
+      .eq("customer_id", customerId)
+      .eq("sender_role", senderRole)
+      .in("id", messageIds)
+      .is("read_at", null)
+      .select("id"));
+    return rows.length;
+  }
+
+  async listSupportConversations() {
+    const rows = await this.run("list support conversations", this.client.rpc("quickbite_list_support_conversations"));
+    return rows.map(toSupportConversation);
   }
 
   async listFeedback(predicate = () => true) {

@@ -21,6 +21,8 @@ function customerRoutes(services) {
   router.post("/orders/:id/feedback", validate(schemas.feedback), asyncHandler(controller.createFeedback));
   router.patch("/feedback/:feedbackId", validate(schemas.feedbackId), validate(schemas.feedbackUpdate), asyncHandler(controller.updateFeedback));
   router.delete("/feedback/:feedbackId", validate(schemas.feedbackId), asyncHandler(controller.deleteFeedback));
+  router.get("/support/messages", validate(schemas.supportMessagesQuery), asyncHandler(controller.supportMessages));
+  router.post("/support/messages", validate(schemas.supportMessage), asyncHandler(controller.sendSupportMessage));
   return router;
 }
 

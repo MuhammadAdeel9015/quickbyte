@@ -16,6 +16,8 @@ class MockQuery {
   update(values) { this.operation = "update"; this.values = values; return this; }
   delete() { this.operation = "delete"; return this; }
   eq(column, value) { this.filters.push([column, value]); return this; }
+  gte(column, value) { this.filters.push(["gte", column, value]); return this; }
+  is(column, value) { this.filters.push(["is", column, value]); return this; }
   ilike(column, value) { this.filters.push(["ilike", column, value]); return this; }
   or(filters) { this.filters.push(["or", filters]); return this; }
   in(column, values) { this.filters.push([column, values]); return this; }
@@ -138,6 +140,70 @@ test("Admin password updates require the existing active admin profile and chang
   assert.equal(updated.role, "admin");
   assert.equal(updated.active, true);
   assert.equal(updated.passwordHash, "new-hash");
+});
+
+test("support messages map to chat records and read updates target only unread messages", async () => {
+  const row = {
+    id: "00000000-0000-4000-8000-000000000010",
+    customer_id: "customer-1",
+    sender_id: "customer-1",
+    sender_role: "customer",
+    body: "Need help",
+    created_at: "2026-11-27T12:00:00Z",
+    read_at: null
+  };
+  const client = mockClient((query) => {
+    if (query.table === "support_messages" && query.operation === "insert") {
+      return { data: { ...row, ...query.values }, error: null };
+    }
+    if (query.table === "support_messages" && query.operation === "update") {
+      return { data: [{ id: row.id }], error: null };
+    }
+    return { data: [row], error: null };
+  });
+  const repository = new SupabaseRepository(client);
+
+  const created = await repository.createSupportMessage({
+    customerId: row.customer_id,
+    senderId: row.sender_id,
+    senderRole: row.sender_role,
+    body: row.body
+  });
+  const messages = await repository.listSupportMessages(row.customer_id, row.created_at);
+  const updated = await repository.markSupportMessagesRead(row.customer_id, "customer", [row.id]);
+
+  assert.equal(created.customerId, row.customer_id);
+  assert.equal(created.senderRole, "customer");
+  assert.equal(messages[0].body, row.body);
+  assert.equal(updated, 1);
+  assert.deepEqual(client.queries[0].values, {
+    customer_id: row.customer_id,
+    sender_id: row.sender_id,
+    sender_role: row.sender_role,
+    body: row.body
+  });
+  assert.deepEqual(client.queries[1].filters, [
+    ["customer_id", row.customer_id],
+    ["gte", "created_at", row.created_at]
+  ]);
+  assert.deepEqual(client.queries[2].filters, [
+    ["customer_id", row.customer_id],
+    ["sender_role", "customer"],
+    ["id", [row.id]],
+    ["is", "read_at", null]
+  ]);
+});
+
+test("empty support message read updates do not issue a database query", async () => {
+  const client = mockClient(() => {
+    throw new Error("No database query should be made for an empty message list.");
+  });
+  const repository = new SupabaseRepository(client);
+
+  const updated = await repository.markSupportMessagesRead("customer-1", "customer", []);
+
+  assert.equal(updated, 0);
+  assert.equal(client.queries.length, 0);
 });
 
 test("menu prices and order numerics are returned as numbers; identity child IDs are database generated", async () => {

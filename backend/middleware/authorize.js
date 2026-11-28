@@ -1,8 +1,8 @@
 const { AppError } = require("../utils/errors");
 
 const rolePermissions = Object.freeze({
-  "Super Admin": new Set(["dashboard", "orders", "customers", "riders", "employees", "roles", "menu", "inventory", "reports", "notifications"]),
-  Manager: new Set(["dashboard", "orders", "customers", "riders", "menu", "inventory", "reports", "notifications"]),
+  "Super Admin": new Set(["dashboard", "orders", "customers", "riders", "employees", "roles", "menu", "inventory", "reports", "notifications", "support"]),
+  Manager: new Set(["dashboard", "orders", "customers", "riders", "menu", "inventory", "reports", "notifications", "support"]),
   Staff: new Set(["dashboard", "orders", "menu", "inventory"])
 });
 

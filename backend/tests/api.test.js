@@ -82,6 +82,175 @@ test("health, customer registration, password login, and protected routes", asyn
   assert.equal((await api.post("/api/auth/customer/register").send({ name: "x", email: "bad", password: "short", phone: "" })).status, 400);
 });
 
+test("support chat persists messages, isolates customers, and tracks unread replies", async () => {
+  const firstCustomer = await api.post("/api/auth/customer/register").send({
+    name: "Chat Customer One", email: "chat.one@email.test", phone: "+14155550191", password: "Password123"
+  });
+  const secondCustomer = await api.post("/api/auth/customer/register").send({
+    name: "Chat Customer Two", email: "chat.two@email.test", phone: "+14155550192", password: "Password123"
+  });
+  const firstToken = firstCustomer.body.data.token;
+  const secondToken = secondCustomer.body.data.token;
+  const adminToken = await loginAdmin();
+  const managerToken = await login("admin/login", "chloe.n", "ManagerDemo123");
+
+  const sent = await api.post("/api/customers/support/messages")
+    .set("Authorization", `Bearer ${firstToken}`)
+    .send({ message: "Can you help with my order?" });
+  assert.equal(sent.status, 201);
+  assert.equal(sent.body.data.senderRole, "customer");
+  assert.equal(sent.body.data.senderId, firstCustomer.body.data.user.id);
+  assert.equal(app.locals.repository.state.supportMessages.length, 1);
+
+  assert.equal((await api.get("/api/customers/support/messages")
+    .set("Authorization", `Bearer ${secondToken}`)).body.data.length, 0);
+  assert.equal((await api.post("/api/customers/support/messages")
+    .set("Authorization", `Bearer ${firstToken}`)
+    .send({ message: "  " })).status, 400);
+  assert.equal((await api.post("/api/customers/support/messages")
+    .set("Authorization", `Bearer ${firstToken}`)
+    .send({ message: "Hello", customerId: secondCustomer.body.data.user.id })).status, 400);
+
+  const inbox = await api.get("/api/admin/support/conversations")
+    .set("Authorization", `Bearer ${adminToken}`);
+  assert.equal(inbox.status, 200);
+  assert.equal(inbox.body.data[0].customerId, firstCustomer.body.data.user.id);
+  assert.equal(inbox.body.data[0].unreadCount, 1);
+  assert.equal((await api.get("/api/admin/support/conversations")
+    .set("Authorization", `Bearer ${managerToken}`)).status, 200);
+
+  const adminMessages = await api.get(`/api/admin/support/conversations/${firstCustomer.body.data.user.id}/messages`)
+    .set("Authorization", `Bearer ${adminToken}`);
+  assert.equal(adminMessages.status, 200);
+  assert.equal(adminMessages.body.data[0].body, "Can you help with my order?");
+  assert.ok(app.locals.repository.state.supportMessages[0].readAt);
+
+  const reply = await api.post(`/api/admin/support/conversations/${firstCustomer.body.data.user.id}/messages`)
+    .set("Authorization", `Bearer ${adminToken}`)
+    .send({ message: "We are checking that for you." });
+  assert.equal(reply.status, 201);
+  assert.equal(reply.body.data.senderRole, "admin");
+  assert.equal((await api.get("/api/customers/support/messages")
+    .set("Authorization", `Bearer ${firstToken}`)).body.data.length, 2);
+  assert.equal((await api.get("/api/customers/support/messages")
+    .set("Authorization", `Bearer ${secondToken}`)).body.data.length, 0);
+
+  assert.equal((await api.get("/api/customers/support/messages")).status, 401);
+  assert.equal((await api.get("/api/admin/support/conversations")
+    .set("Authorization", `Bearer ${firstToken}`)).status, 403);
+  const riderToken = await login("rider/login", "daniel.brooks@quickbite.test", "RiderDemo123");
+  assert.equal((await api.get("/api/admin/support/conversations")
+    .set("Authorization", `Bearer ${riderToken}`)).status, 403);
+  const staff = await api.post("/api/admin/employees")
+    .set("Authorization", `Bearer ${adminToken}`)
+    .send({
+      name: "Support Test Staff",
+      email: "support.staff@email.test",
+      phone: "+14155550193",
+      jobTitle: "Cashier",
+      accessRole: "Staff",
+      password: "Password123"
+    });
+  assert.equal(staff.status, 201);
+  const staffToken = await login("admin/login", staff.body.data.username, "Password123");
+  assert.equal((await api.get("/api/admin/support/conversations")
+    .set("Authorization", `Bearer ${staffToken}`)).status, 403);
+});
+
+test("support message reads only mark fetched messages and skip empty fetches", async () => {
+  const customer = await api.post("/api/auth/customer/register").send({
+    name: "Read Race Customer", email: "read.race@email.test", phone: "+14155550195", password: "Password123"
+  });
+  const customerId = customer.body.data.user.id;
+  const customerToken = customer.body.data.token;
+  const adminToken = await loginAdmin();
+  const initialMessage = await api.post("/api/customers/support/messages")
+    .set("Authorization", `Bearer ${customerToken}`)
+    .send({ message: "Initial message" });
+  const repository = app.locals.repository;
+  const originalMarkSupportMessagesRead = repository.markSupportMessagesRead;
+  const markCalls = [];
+  let lateMessage;
+
+  repository.markSupportMessagesRead = function (id, senderRole, messageIds) {
+    markCalls.push({ customerId: id, senderRole, messageIds: [...messageIds] });
+    if (id === customerId) {
+      lateMessage = this.createSupportMessage({
+        customerId,
+        senderId: customerId,
+        senderRole: "customer",
+        body: "Arrived after the message fetch"
+      });
+    }
+    return originalMarkSupportMessagesRead.call(this, id, senderRole, messageIds);
+  };
+
+  let fetchedMessages;
+  let emptyCustomer;
+  let emptyFetchMessages;
+  try {
+    fetchedMessages = await api.get(`/api/admin/support/conversations/${customerId}/messages`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    emptyCustomer = await api.post("/api/auth/customer/register").send({
+      name: "Empty Chat Customer", email: "empty.chat@email.test", phone: "+14155550196", password: "Password123"
+    });
+    emptyFetchMessages = await api.get(`/api/admin/support/conversations/${emptyCustomer.body.data.user.id}/messages`)
+      .set("Authorization", `Bearer ${adminToken}`);
+  } finally {
+    repository.markSupportMessagesRead = originalMarkSupportMessagesRead;
+  }
+
+  assert.equal(fetchedMessages.status, 200);
+  assert.deepEqual(fetchedMessages.body.data.map((message) => message.id), [initialMessage.body.data.id]);
+  assert.ok(repository.state.supportMessages.find((message) => message.id === initialMessage.body.data.id).readAt);
+  assert.equal(lateMessage.readAt, null);
+  assert.deepEqual(markCalls, [{
+    customerId,
+    senderRole: "customer",
+    messageIds: [initialMessage.body.data.id]
+  }]);
+  assert.equal(emptyFetchMessages.status, 200);
+  assert.deepEqual(emptyFetchMessages.body.data, []);
+  assert.equal(markCalls.length, 1);
+});
+
+test("support message cursors return timestamp ties and newer messages without older history", async () => {
+  const customer = await api.post("/api/auth/customer/register").send({
+    name: "Cursor Chat Customer", email: "cursor.chat@email.test", phone: "+14155550194", password: "Password123"
+  });
+  const customerToken = customer.body.data.token;
+  const first = await api.post("/api/customers/support/messages")
+    .set("Authorization", `Bearer ${customerToken}`)
+    .send({ message: "Earlier message" });
+  const second = await api.post("/api/customers/support/messages")
+    .set("Authorization", `Bearer ${customerToken}`)
+    .send({ message: "Cursor message one" });
+  const third = await api.post("/api/customers/support/messages")
+    .set("Authorization", `Bearer ${customerToken}`)
+    .send({ message: "Cursor message two" });
+  const messages = app.locals.repository.state.supportMessages;
+  const cursor = "2026-01-02T10:00:00.000Z";
+  messages.find((message) => message.id === first.body.data.id).createdAt = "2026-01-01T10:00:00.000Z";
+  messages.find((message) => message.id === second.body.data.id).createdAt = cursor;
+  messages.find((message) => message.id === third.body.data.id).createdAt = cursor;
+
+  const adminToken = await loginAdmin();
+  const reply = await api.post(`/api/admin/support/conversations/${customer.body.data.user.id}/messages`)
+    .set("Authorization", `Bearer ${adminToken}`)
+    .send({ message: "New reply" });
+  const response = await api.get(`/api/customers/support/messages?after=${encodeURIComponent(cursor)}`)
+    .set("Authorization", `Bearer ${customerToken}`);
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body.data.map((message) => message.id), [
+    second.body.data.id,
+    third.body.data.id,
+    reply.body.data.id
+  ]);
+  assert.equal((await api.get("/api/customers/support/messages?after=not-a-timestamp")
+    .set("Authorization", `Bearer ${customerToken}`)).status, 400);
+});
+
 test("weekly and monthly report windows have exact calendar boundaries", () => {
   const sunday = new Date(2024, 5, 9, 12, 0, 0);
   const week = periodBounds("week", sunday);

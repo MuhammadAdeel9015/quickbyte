@@ -9,6 +9,7 @@ const { ReportService } = require("./services/reportService");
 const { NotificationService } = require("./services/notificationService");
 const { InventoryService } = require("./services/inventoryService");
 const { CustomerFeedbackService } = require("./services/customerFeedbackService");
+const { SupportChatService } = require("./services/supportChatService");
 const { EmployeeWorkforceService } = require("./services/employeeWorkforceService");
 const { apiRoutes } = require("./routes");
 const { notFound, errorHandler } = require("./middleware/errorHandler");
@@ -24,6 +25,7 @@ function createApp(options = {}) {
     notificationService: new NotificationService(repository),
     inventoryService: new InventoryService(repository),
     customerFeedbackService: new CustomerFeedbackService(repository),
+    supportChatService: new SupportChatService(repository),
     employeeWorkforceService: new EmployeeWorkforceService(repository)
   };
   const app = express();

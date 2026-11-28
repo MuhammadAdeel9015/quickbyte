@@ -34,10 +34,11 @@ function createSeedData() {
     notifications: [
       { id: "NTF-001", title: "QuickBite API is ready", message: "Temporary in-memory demo mode is active.", read: false, createdAt: now() }
     ],
+    supportMessages: [],
     feedback: [],
     employeeShifts: [],
     employeeAttendance: [],
-    counters: { CUS: 1043, RID: 209, EMP: 32, FOOD: 16, ING: 22, QB: 3001, NTF: 2, FB: 1, SHIFT: 1, ATTENDANCE: 1 }
+    counters: { CUS: 1043, RID: 209, EMP: 32, FOOD: 16, ING: 22, QB: 3001, NTF: 2, MSG: 1, FB: 1, SHIFT: 1, ATTENDANCE: 1 }
   };
 }
 
