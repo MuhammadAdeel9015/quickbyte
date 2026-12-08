@@ -619,3 +619,65 @@ test("Admin-created Rider credentials are hashed, unique, and compatible with Ri
   });
   assert.equal(oversizedUtf8Password.status, 400);
 });
+
+test("Admin Rider CRUD uses persistent profiles and deactivation revokes login and access", async () => {
+  const admin = await loginAdmin();
+  const created = await api.post("/api/admin/riders")
+    .set("Authorization", `Bearer ${admin}`)
+    .send({
+      name: "Rider Lifecycle",
+      email: "rider.lifecycle@quickbite.test",
+      phone: "+923001234568",
+      vehicle: "Bicycle",
+      password: "RiderLifecycle123"
+    });
+  assert.equal(created.status, 201);
+  const riderId = created.body.data.id;
+
+  const listed = await api.get("/api/admin/riders").set("Authorization", `Bearer ${admin}`);
+  assert.equal(listed.status, 200);
+  assert.equal(listed.body.data.find((rider) => rider.id === riderId).email, "rider.lifecycle@quickbite.test");
+  assert.doesNotMatch(JSON.stringify(listed.body), /password(?:_hash|Hash)/i);
+
+  const updated = await api.patch(`/api/admin/riders/${riderId}`)
+    .set("Authorization", `Bearer ${admin}`)
+    .send({
+      name: "Updated Rider",
+      phone: "+923001234569",
+      vehicle: "Car",
+      availability: "Off duty"
+    });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.data.name, "Updated Rider");
+  assert.equal(updated.body.data.availability, "Off duty");
+  assert.equal(updated.body.data.active, true);
+  assert.doesNotMatch(JSON.stringify(updated.body), /password(?:_hash|Hash)/i);
+
+  const riderLogin = await api.post("/api/auth/rider/login").send({
+    email: "rider.lifecycle@quickbite.test",
+    password: "RiderLifecycle123"
+  });
+  assert.equal(riderLogin.status, 200);
+  const deactivated = await api.patch(`/api/admin/riders/${riderId}`)
+    .set("Authorization", `Bearer ${admin}`)
+    .send({ active: false });
+  assert.equal(deactivated.status, 200);
+  assert.equal(deactivated.body.data.active, false);
+  assert.equal((await api.post("/api/auth/rider/login").send({
+    email: "rider.lifecycle@quickbite.test",
+    password: "RiderLifecycle123"
+  })).status, 401);
+  assert.equal((await api.get("/api/rider/me")
+    .set("Authorization", `Bearer ${riderLogin.body.data.token}`)).status, 401);
+});
+
+test("legacy Admin accounts can access authenticated support conversations", async () => {
+  app.locals.repository.updateUser("ADM-001", { accessRole: null });
+  const admin = await loginAdmin();
+
+  const response = await api.get("/api/admin/support/conversations")
+    .set("Authorization", `Bearer ${admin}`);
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body.data, []);
+});

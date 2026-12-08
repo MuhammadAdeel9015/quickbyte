@@ -88,6 +88,10 @@
   let currentAdmin = null;
   let orderRefreshTimer = null;
   let orderRefreshInFlight = null;
+  let riderRefreshTimer = null;
+  let riderRefreshInFlight = null;
+  let ridersLoading = false;
+  let ridersLoadError = "";
   let supportRefreshTimer = null;
   let supportRefreshInFlight = false;
   let supportConversations = [];
@@ -106,16 +110,23 @@
   function loadState() {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
-      if (!saved) return structuredClone(seed);
+      if (!saved) {
+        const initial = structuredClone(seed);
+        initial.riders = [];
+        return initial;
+      }
       const parsed = JSON.parse(saved);
       const loaded = { ...structuredClone(seed), ...parsed };
       loaded.orders = [];
+      loaded.riders = [];
       loaded.notifications = removeDemoOrderNotifications(loaded.notifications);
       loaded.employees = loaded.employees.map((employee) => ({ accessRole: "Staff", ...employee }));
       return loaded;
     } catch (error) {
       console.error("Could not load QuickBite demo data.", error);
-      return structuredClone(seed);
+      const fallback = structuredClone(seed);
+      fallback.riders = [];
+      return fallback;
     }
   }
 
@@ -123,6 +134,7 @@
     try {
       const savedState = { ...state };
       delete savedState.orders;
+      delete savedState.riders;
       localStorage.setItem(STORAGE_KEY, JSON.stringify(savedState));
     } catch (error) {
       console.error("Could not save QuickBite demo data.", error);
@@ -159,7 +171,7 @@
     $$(".sidebar-user .user-meta b, .top-profile > div:nth-child(2) b").forEach((element) => { element.textContent = name; });
     $$(".sidebar-user .user-meta span, .top-profile > div:nth-child(2) span").forEach((element) => { element.textContent = role; });
     $$(".sidebar-user .avatar, .top-profile .avatar").forEach((element) => { element.textContent = initials(name); });
-    $('[data-page="support"]')?.classList.toggle("is-hidden", !["Super Admin", "Manager"].includes(user.accessRole));
+    $('[data-page="support"]')?.classList.toggle("is-hidden", user.role !== "admin" && !["Super Admin", "Manager"].includes(user.accessRole));
   }
 
   function init() {
@@ -234,12 +246,15 @@
       supportError = "";
       supportDraft = "";
       state.orders = [];
+      state.riders = [];
       ordersLoadError = "";
+      ridersLoadError = "";
       updateAdminIdentity(user);
       $("#loginScreen").classList.add("is-hidden");
       $("#appShell").classList.remove("is-hidden");
       navigate("dashboard");
       startOrderPolling();
+      startRiderPolling();
       startSupportPolling();
       toast(`Welcome back, ${user.name || user.username || user.email}!`);
     } catch (error) {
@@ -256,6 +271,7 @@
 
   async function logout() {
     stopOrderPolling();
+    stopRiderPolling();
     stopSupportPolling();
     const token = accessToken;
     accessToken = null;
@@ -266,7 +282,9 @@
     supportError = "";
     supportDraft = "";
     state.orders = [];
+    state.riders = [];
     ordersLoadError = "";
+    ridersLoadError = "";
     if (token) {
       try { await apiRequest("/auth/logout", { method: "POST", authenticated: true, token }); } catch (_) { /* Discard the client token regardless. */ }
     }
@@ -288,11 +306,23 @@
     orderRefreshTimer = null;
   }
 
+  function startRiderPolling() {
+    stopRiderPolling();
+    refreshRiders();
+    riderRefreshTimer = window.setInterval(() => {
+      if (["dashboard", "riders"].includes(activePage)) refreshRiders();
+    }, 20000);
+  }
+
+  function stopRiderPolling() {
+    if (riderRefreshTimer) window.clearInterval(riderRefreshTimer);
+    riderRefreshTimer = null;
+  }
+
   function startSupportPolling() {
     stopSupportPolling();
-    supportRefreshTimer = window.setInterval(() => {
-      if (activePage === "support") refreshSupportInbox();
-    }, 10000);
+    refreshSupportInbox();
+    supportRefreshTimer = window.setInterval(refreshSupportInbox, 10000);
   }
 
   function stopSupportPolling() {
@@ -347,6 +377,39 @@
     return lastOrdersRefresh ? `Updated ${lastOrdersRefresh.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "Not refreshed yet";
   }
 
+  async function refreshRiders(manual = false) {
+    if (!accessToken) return false;
+    if (!riderRefreshInFlight) {
+      ridersLoading = true;
+      if (activePage === "riders") renderPage();
+      const requestToken = accessToken;
+      riderRefreshInFlight = (async () => {
+        try {
+          const records = await apiRequest("/admin/riders", { authenticated: true, token: requestToken });
+          if (!Array.isArray(records)) throw new Error("The QuickBite API returned an invalid rider list.");
+          if (accessToken !== requestToken) return false;
+          state.riders = records.map(QuickBiteAdminOrders.mapRider);
+          ridersLoadError = "";
+          return true;
+        } catch (error) {
+          if (accessToken === requestToken) {
+            ridersLoadError = error.message || "Unable to load Riders from the QuickBite API.";
+          }
+          return false;
+        } finally {
+          ridersLoading = false;
+          riderRefreshInFlight = null;
+          if (accessToken && ["dashboard", "riders"].includes(activePage)) renderPage();
+        }
+      })();
+    }
+    const refreshed = await riderRefreshInFlight;
+    if (manual) {
+      toast(refreshed ? "Riders refreshed." : `Rider refresh failed: ${ridersLoadError}`, !refreshed);
+    }
+    return refreshed;
+  }
+
   function navigate(page) {
     if (!pageNames[page]) return;
     activePage = page;
@@ -355,6 +418,7 @@
     renderPage();
     closeSidebar();
     if (page === "support") refreshSupportInbox();
+    if (page === "riders") refreshRiders();
   }
 
   function handleNavigation(event) {
@@ -427,6 +491,8 @@
 
   function renderRiders() {
     return `${pageHeading("Riders", "Your delivery team, ready to roll.", addButton("Add rider", "riders"))}
+      ${ridersLoadError ? `<div class="order-error" role="alert"><span>Riders could not be refreshed: ${escapeHtml(ridersLoadError)}</span><button class="button button-secondary button-small" data-action="refresh-riders">Retry</button></div>` : ""}
+      ${ridersLoading && !state.riders.length ? '<div class="order-refreshing" role="status">Loading Riders…</div>' : ""}
       <div class="report-summary">
         <div class="report-stat"><span>Active riders</span><b>${state.riders.filter((r) => r.status === "Active").length}</b><small>On your team</small></div>
         <div class="report-stat"><span>Available now</span><b>${state.riders.filter((r) => r.status === "Active" && r.availability === "Available").length}</b><small>Ready for a delivery</small></div>
@@ -437,10 +503,13 @@
   }
 
   function ridersTable(records) {
-    if (!records.length) return emptyState("No riders found", "Try another search or add a rider.");
-    return `<div class="table-wrap"><table><thead><tr><th>Rider</th><th>Vehicle</th><th>Availability</th><th>Deliveries</th><th>Rating</th><th>Assigned today</th><th>Status</th><th></th></tr></thead><tbody>${records.map((item, index) => {
+    if (!records.length) return emptyState("No riders found", ridersLoadError ? "Rider data is unavailable until the API can be reached." : "Try another search or add a rider.");
+    return `<div class="table-wrap"><table><thead><tr><th>Rider</th><th>Vehicle</th><th>Availability</th><th>Deliveries</th><th>Assigned today</th><th>Status</th><th></th></tr></thead><tbody>${records.map((item, index) => {
       const assigned = state.orders.filter((order) => order.riderId === item.id && activeOrder(order) && order.date === dateString()).length;
-      return `<tr><td><div class="person-cell"><span class="mini-avatar ${avatarTone(index)}">${escapeHtml(initials(item.name))}</span><div><span class="cell-primary">${escapeHtml(item.name)}</span><span class="cell-secondary">${escapeHtml(item.id)} · ${escapeHtml(item.phone)}</span></div></div></td><td>${escapeHtml(item.vehicle)}</td><td>${statusBadge(item.availability)}</td><td>${item.deliveries}</td><td>★ ${Number(item.rating).toFixed(1)}</td><td><button class="view-link" data-action="rider-orders" data-id="${item.id}">${assigned} active</button></td><td>${statusBadge(item.status)}</td><td><div class="row-actions"><button class="row-action" title="Edit rider" data-action="edit" data-type="riders" data-id="${item.id}">✎</button><button class="row-action delete" title="Delete rider" data-action="delete" data-type="riders" data-id="${item.id}">×</button></div></td></tr>`;
+      const deactivateAction = item.status === "Active"
+        ? `<button class="row-action delete" title="Deactivate rider" data-action="deactivate-rider" data-id="${escapeHtml(item.id)}">×</button>`
+        : "";
+      return `<tr><td><div class="person-cell"><span class="mini-avatar ${avatarTone(index)}">${escapeHtml(initials(item.name))}</span><div><span class="cell-primary">${escapeHtml(item.name)}</span><span class="cell-secondary">${escapeHtml(item.id)} · ${escapeHtml(item.phone)}</span></div></div></td><td>${escapeHtml(item.vehicle || "—")}</td><td>${statusBadge(item.availability)}</td><td>${Number(item.deliveries || 0)}</td><td><button class="view-link" data-action="rider-orders" data-id="${escapeHtml(item.id)}">${assigned} active</button></td><td>${statusBadge(item.status)}</td><td><div class="row-actions"><button class="row-action" title="Edit rider" data-action="edit" data-type="riders" data-id="${escapeHtml(item.id)}">✎</button>${deactivateAction}</div></td></tr>`;
     }).join("")}</tbody></table></div><div class="table-footer"><span>${records.length} riders</span><span>Tap active deliveries to see assigned orders</span></div>`;
   }
 
@@ -711,6 +780,8 @@
     else if (action === "delete") deleteRecord(type, id);
     else if (action === "order-detail") showOrder(id);
     else if (action === "refresh-orders") refreshOrders(true);
+    else if (action === "refresh-riders") refreshRiders(true);
+    else if (action === "deactivate-rider") deactivateRider(id);
     else if (action === "rider-orders") showRiderOrders(id);
     else if (action === "toggle-menu") toggleMenuItem(id);
     else if (action === "stock-change") changeStock(id, Number(button.dataset.delta));
@@ -775,7 +846,15 @@
     supportError = "";
     clearSupportMessages(customerId);
     renderPage();
-    refreshSupportMessages(customerId).then(() => {
+    refreshSupportMessages(customerId).then((messagesLoaded) => {
+      if (messagesLoaded) {
+        supportConversations = supportConversations.map((conversation) =>
+          conversation.customerId === customerId
+            ? { ...conversation, unreadCount: 0 }
+            : conversation
+        );
+        updateCounts();
+      }
       if (activePage === "support") renderPage();
     });
   }
@@ -826,13 +905,23 @@
         supportActiveCustomerId = supportConversations[0]?.customerId || "";
         clearSupportMessages(supportActiveCustomerId);
       }
-      if (supportActiveCustomerId) await refreshSupportMessages(supportActiveCustomerId);
+      if (activePage === "support" && supportActiveCustomerId) {
+        const messagesLoaded = await refreshSupportMessages(supportActiveCustomerId);
+        if (messagesLoaded) {
+          supportConversations = supportConversations.map((conversation) =>
+            conversation.customerId === supportActiveCustomerId
+              ? { ...conversation, unreadCount: 0 }
+              : conversation
+          );
+        }
+      }
       else supportError = "";
     } catch (error) {
       supportError = error.message || "Unable to load support conversations.";
     } finally {
       supportRefreshInFlight = false;
       if (activePage === "support") renderPage();
+      else updateCounts();
     }
   }
 
@@ -912,8 +1001,8 @@
     const record = id ? (state[type] || []).find((item) => item.id === id) : null;
     const title = `${record ? "Edit" : "Add"} ${type === "menu" ? "food item" : type === "inventory" ? "ingredient" : type.slice(0, -1)}`;
     const fields = formFields(type, record || {}, !id);
-    const description = type === "riders" && !id
-      ? "Create a Rider account that can sign in to the Rider app."
+    const description = type === "riders"
+      ? id ? "Update the persistent Rider account." : "Create a Rider account that can sign in to the Rider app."
       : "Changes are saved to this browser’s demo data.";
     $("#modalRoot").innerHTML = `<div class="modal-backdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div class="modal-head"><div><h2 id="modalTitle">${title}</h2><p>${description}</p></div><button class="modal-close" data-modal-close aria-label="Close">×</button></div><form id="recordForm" data-type="${type}" data-id="${id}"><div class="modal-body"><div class="form-grid">${fields}</div><p id="formError" class="field-error"></p></div><div class="modal-foot"><button type="button" class="button button-secondary button-small" data-modal-close>Cancel</button><button type="submit" class="button button-primary button-small">Save changes</button></div></form></section></div>`;
   }
@@ -942,7 +1031,7 @@
   function formFields(type, item = {}, isNew = false) {
     if (type === "customers") return `${textField("name", "Full name", item.name)}${textField("email", "Email address", item.email, { type: "email" })}${textField("phone", "Phone number", item.phone)}${selectField("status", "Status", item.status || "Active", ["Active", "Inactive"])}${textField("orders", "Total orders", item.orders ?? 0, { type: "number", min: 0 })}${textField("spend", "Total spent (PKR)", item.spend ?? 0, { type: "number", min: 0, step: ".01" })}`;
     if (type === "riders" && isNew) return `${textField("name", "Full name", item.name)}${textField("email", "Email address", item.email, { type: "email" })}${textField("phone", "Phone number", item.phone)}${textField("password", "Password", "", { type: "password", minLength: 8, maxLength: 72, autocomplete: "new-password" })}${textField("confirmPassword", "Confirm password", "", { type: "password", minLength: 8, maxLength: 72, autocomplete: "new-password" })}${selectField("vehicle", "Vehicle", item.vehicle || "E-bike", ["E-bike", "Scooter", "Bicycle", "Car"])}`;
-    if (type === "riders") return `${textField("name", "Full name", item.name)}${textField("email", "Email address", item.email, { type: "email" })}${textField("phone", "Phone number", item.phone)}${selectField("vehicle", "Vehicle", item.vehicle || "E-bike", ["E-bike", "Scooter", "Bicycle", "Car"])}${selectField("availability", "Availability", item.availability || "Available", ["Available", "On delivery", "Off duty"])}${selectField("status", "Account status", item.status || "Active", ["Active", "Inactive"])}${textField("deliveries", "Completed deliveries", item.deliveries ?? 0, { type: "number", min: 0 })}${textField("rating", "Rider rating (0–5)", item.rating ?? 5, { type: "number", min: 0, step: ".1" })}`;
+    if (type === "riders") return `${textField("name", "Full name", item.name)}${textField("email", "Email address", item.email, { type: "email" })}${textField("phone", "Phone number", item.phone)}${selectField("vehicle", "Vehicle", item.vehicle || "E-bike", ["E-bike", "Scooter", "Bicycle", "Car"])}${selectField("availability", "Availability", item.availability || "Available", ["Available", "On delivery", "Off duty"])}${selectField("status", "Account status", item.status || "Active", ["Active", "Inactive"])}`;
     if (type === "employees") return `${textField("name", "Full name", item.name)}${textField("email", "Email address", item.email, { type: "email" })}${textField("phone", "Phone number", item.phone)}${selectField("role", "Job role", item.role || "Chef", ["Store manager", "Kitchen lead", "Chef", "Kitchen assistant", "Cashier", "Customer service"])}${selectField("accessRole", "Portal access role", item.accessRole || "Staff", roleDefinitions.map((role) => role.name))}${selectField("shift", "Shift", item.shift || "Morning", ["Morning", "Day", "Evening", "Night"])}${selectField("status", "Status", item.status || "Active", ["Active", "On leave", "Inactive"])}${textField("joined", "Start date", item.joined || dateString(), { type: "date" })}`;
     if (type === "menu") return `${textField("name", "Food name", item.name)}${selectField("category", "Category", item.category || "Burgers", ["Burgers", "Pizza", "Pakistani Food", "Healthy bowls", "Pasta", "Wraps", "Desserts", "Drinks", "Sides"])}${textField("price", "Price (PKR)", item.price ?? "", { type: "number", min: 0, step: ".01" })}${textField("image", "Image URL (optional)", item.image || "", { required: false, placeholder: "https://example.com/image.jpg" })}${textField("emoji", "Food icon", item.emoji || "🍽️", { required: false })}${selectField("available", "Availability", item.available === false ? "Unavailable" : "Available", ["Available", "Unavailable"])}${textField("sold", "Units sold", item.sold ?? 0, { type: "number", min: 0 })}${textareaField("description", "Description", item.description || "")}`;
     if (type === "inventory") return `${textField("name", "Ingredient name", item.name)}${selectField("category", "Category", item.category || "Produce", ["Produce", "Dairy & eggs", "Meat & poultry", "Pantry", "Beverages", "Other"])}${textField("quantity", "Current quantity", item.quantity ?? 0, { type: "number", min: 0 })}${textField("minimum", "Minimum stock level", item.minimum ?? 1, { type: "number", min: 0 })}${textField("unit", "Unit (e.g. kg, pieces)", item.unit || "pieces")}${textField("supplier", "Supplier", item.supplier)}${textField("updated", "Last updated", item.updated || "Today")}`;
@@ -958,27 +1047,43 @@
     const isNew = !id;
     const error = validateRecord(type, data, isNew);
     if (error) { $("#formError").textContent = error; return; }
-    if (type === "riders" && isNew) {
+    if (type === "riders") {
       const submitButton = form.querySelector('button[type="submit"]');
       submitButton.disabled = true;
       try {
-        const rider = await apiRequest("/admin/riders", {
-          method: "POST",
-          authenticated: true,
-          body: {
+        const existingRider = isNew ? null : state.riders.find((rider) => rider.id === id);
+        const body = isNew
+          ? {
             name: data.name.trim(),
             email: data.email.trim(),
             phone: data.phone.trim(),
             vehicle: data.vehicle,
             password: data.password
           }
+          : {
+            name: data.name.trim(),
+            email: data.email.trim(),
+            phone: data.phone.trim(),
+            vehicle: data.vehicle,
+            active: data.status === "Active",
+            ...(existingRider?.availability !== data.availability && data.availability !== "On delivery"
+              ? { availability: data.availability }
+              : {})
+          };
+        const rider = await apiRequest(isNew ? "/admin/riders" : `/admin/riders/${encodeURIComponent(id)}`, {
+          method: isNew ? "POST" : "PATCH",
+          authenticated: true,
+          body
         });
-        state.riders.unshift(QuickBiteAdminOrders.mapRider({ ...rider, rating: 5 }));
+        const savedRider = QuickBiteAdminOrders.mapRider(rider);
+        state.riders = isNew
+          ? [savedRider, ...state.riders]
+          : state.riders.map((item) => item.id === id ? savedRider : item);
         closeModal();
         renderPage();
-        toast("Rider account created. They can now sign in to the Rider app.");
+        toast(isNew ? "Rider account created. They can now sign in to the Rider app." : "Rider account updated.");
       } catch (requestError) {
-        $("#formError").textContent = requestError.message || "Unable to create the Rider account.";
+        $("#formError").textContent = requestError.message || `Unable to ${isNew ? "create" : "update"} the Rider account.`;
       } finally {
         submitButton.disabled = false;
       }
@@ -1012,7 +1117,6 @@
       if (data.password !== data.confirmPassword) return "Passwords do not match.";
     }
     if (type === "menu" && Number(data.price) < 0) return "Price cannot be negative.";
-    if (type === "riders" && (Number(data.rating) < 0 || Number(data.rating) > 5)) return "Rating must be between 0 and 5.";
     if (type === "inventory" && Number(data.minimum) < 0) return "Minimum stock cannot be negative.";
     return "";
   }
@@ -1041,6 +1145,24 @@
     toast("Record deleted.");
   }
 
+  async function deactivateRider(id) {
+    const rider = state.riders.find((item) => item.id === id);
+    if (!rider || !window.confirm(`Deactivate ${rider.name}? They will no longer be able to sign in or receive orders.`)) return;
+    try {
+      const updated = await apiRequest(`/admin/riders/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        authenticated: true,
+        body: { active: false }
+      });
+      const savedRider = QuickBiteAdminOrders.mapRider(updated);
+      state.riders = state.riders.map((item) => item.id === id ? savedRider : item);
+      renderPage();
+      toast("Rider account deactivated.");
+    } catch (error) {
+      toast(error.message || "Unable to deactivate the Rider account.", true);
+    }
+  }
+
   function showRecord(type, id) {
     const item = (state[type] || []).find((record) => record.id === id);
     if (!item) return;
@@ -1056,7 +1178,8 @@
     if (!order) return;
     let riders = [];
     let riderLoadError = "";
-    const canAssign = order.status === "Confirmed" && ["Super Admin", "Manager"].includes(currentAdmin?.accessRole);
+    const canAssign = order.status === "Confirmed" &&
+      (currentAdmin?.role === "admin" || ["Super Admin", "Manager"].includes(currentAdmin?.accessRole));
     if (canAssign) {
       try {
         const records = await apiRequest("/admin/riders", { authenticated: true });

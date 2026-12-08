@@ -4,7 +4,7 @@ The static Admin page accepts a username and password and authenticates through 
 
 Orders are loaded from authenticated `GET /api/admin/orders` requests after login and refreshed every 20 seconds. The Orders page and dashboard include a manual refresh action and show API failures instead of falling back to demo orders. Order confirmation and rider assignment use the existing Admin order endpoints; rider status transitions remain in the Rider app.
 
-Other portal areas (customers, riders, employees, menu, inventory, reports, and notifications) still use seeded browser demo data and `localStorage`. Do not treat those areas as production operational data.
+Other portal areas (customers, employees, menu, inventory, reports, and notifications) still use seeded browser demo data and `localStorage`. Rider accounts are loaded from and managed through the authenticated backend API.
 
 ## Configure and serve
 

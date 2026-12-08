@@ -201,3 +201,58 @@ test("orders reject content edits after confirmation and cannot be reassigned to
     return app.locals.repository.updateOrder(orderId, { riderId: "RID-207" });
   }
 });
+
+test("Admin and Rider status transitions stay visible to Customer with complete history", async () => {
+  const customerToken = await login("customer/login", "olivia.bennett@email.test", "CustomerDemo123");
+  const adminToken = await loginAdmin();
+  const rider = await api.post("/api/admin/riders").set("Authorization", `Bearer ${adminToken}`).send({
+    name: "Order Flow Rider",
+    email: "order.flow.rider@quickbite.test",
+    phone: "+923001234570",
+    vehicle: "Bicycle",
+    password: "OrderFlowRider123"
+  });
+  assert.equal(rider.status, 201);
+  const order = await createOrder(customerToken, 1);
+  const statuses = ["Confirmed", "Assigned", "Accepted", "Picked Up", "On the Way", "Delivered"];
+
+  const confirmed = await api.patch(`/api/admin/orders/${order.id}/status`)
+    .set("Authorization", `Bearer ${adminToken}`).send({ status: "Confirmed" });
+  assert.equal(confirmed.body.data.status, "Confirmed");
+  const assigned = await api.post(`/api/admin/orders/${order.id}/assign`)
+    .set("Authorization", `Bearer ${adminToken}`).send({ riderId: rider.body.data.id });
+  assert.equal(assigned.body.data.status, "Assigned");
+
+  const riderLogin = await api.post("/api/auth/rider/login").send({
+    email: "order.flow.rider@quickbite.test",
+    password: "OrderFlowRider123"
+  });
+  const riderToken = riderLogin.body.data.token;
+  const riderNotifications = await api.get("/api/rider/notifications")
+    .set("Authorization", `Bearer ${riderToken}`);
+  assert.equal(riderNotifications.body.data[0].title, "Delivery assigned");
+  assert.match(riderNotifications.body.data[0].message, new RegExp(order.id));
+  assert.equal((await api.post(`/api/rider/orders/${order.id}/accept`)
+    .set("Authorization", `Bearer ${riderToken}`)).body.data.status, "Accepted");
+
+  for (const status of statuses.slice(3)) {
+    const updated = await api.patch(`/api/rider/orders/${order.id}/status`)
+      .set("Authorization", `Bearer ${riderToken}`).send({ status });
+    assert.equal(updated.status, 200);
+    assert.equal(updated.body.data.status, status);
+  }
+
+  const customerOrders = await api.get("/api/customers/orders").set("Authorization", `Bearer ${customerToken}`);
+  assert.equal(customerOrders.body.data[0].status, "Delivered");
+  assert.deepEqual(customerOrders.body.data[0].statusHistory.map((entry) => entry.status), [
+    "Pending", ...statuses
+  ]);
+  const tracking = await api.get(`/api/customers/orders/${order.id}/tracking`)
+    .set("Authorization", `Bearer ${customerToken}`);
+  assert.equal(tracking.body.data.status, "Delivered");
+  assert.deepEqual(tracking.body.data.statusHistory.map((entry) => entry.status), [
+    "Pending", ...statuses
+  ]);
+  const adminOrders = await api.get("/api/admin/orders").set("Authorization", `Bearer ${adminToken}`);
+  assert.equal(adminOrders.body.data.find((item) => item.id === order.id).status, "Delivered");
+});

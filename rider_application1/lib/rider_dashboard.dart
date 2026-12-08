@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -42,6 +43,7 @@ class _RiderDashboardState extends State<RiderDashboard> {
   List<DeliveryOrder> _orders = [];
   List<DeliveryOrder> _history = [];
   RiderStatistics? _statistics;
+  Timer? _refreshTimer;
 
   List<DeliveryOrder> get _incomingOrders => _orders
       .where((order) => order.status.toLowerCase() == 'assigned')
@@ -81,6 +83,15 @@ class _RiderDashboardState extends State<RiderDashboard> {
     );
     _isOnline = _profile.availability == 'Available';
     _loadDashboard();
+    _refreshTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (mounted) _loadDashboard(showLoading: false);
+    });
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _loadDashboard({bool showLoading = true}) async {
@@ -367,7 +378,9 @@ class _RiderDashboardState extends State<RiderDashboard> {
   Widget _buildHomeOrderCard(DeliveryOrder order) {
     final isAssigned = order.status.toLowerCase() == 'assigned';
     final next = DeliveryWorkflow.nextStatus(order.status);
-    final amountLabel = order.paymentMethod == 'Cash' ? 'Cash to collect' : 'Order total';
+    final amountLabel = order.paymentMethod == 'Cash'
+        ? 'Cash to collect'
+        : 'Order total';
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.all(12),

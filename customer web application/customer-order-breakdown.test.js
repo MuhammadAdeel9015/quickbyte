@@ -79,6 +79,22 @@ test("customer order mapping preserves backend totals and supports the fee field
   assert.equal(legacyOrder.total, 29);
 });
 
+test("customer progress maps only persisted backend statuses to meaningful milestones", () => {
+  assert.deepEqual(customerApi.CUSTOMER_PROGRESS_STAGES, [
+    "Pending", "Confirmed", "Preparing / Cooking", "Ready", "Out for Delivery", "Delivered"
+  ]);
+  assert.deepEqual(
+    ["Pending", "Confirmed", "Assigned", "Accepted", "Picked Up", "On the Way", "Delivered"]
+      .map(customerApi.customerProgressIndex),
+    [0, 2, 2, 2, 4, 4, 5]
+  );
+  assert.equal(customerApi.customerProgressIndex("Cancelled"), -1);
+  assert.equal(customerApi.customerStatusLabel("Assigned"), "Preparing / Cooking");
+  assert.equal(customerApi.customerStatusLabel("On the Way"), "Out for Delivery");
+  assert.ok(customerApi.CUSTOMER_ORDER_STATUSES.includes("Assigned"));
+  assert.ok(!customerApi.CUSTOMER_ORDER_STATUSES.includes("Preparing / Cooking"));
+});
+
 test("both customer pages show backend subtotal, fee, and total in all order views", () => {
   assert.equal(customerPages[0], customerPages[1]);
 
@@ -91,5 +107,9 @@ test("both customer pages show backend subtotal, fee, and total in all order vie
     assert.equal((page.match(/renderOrderBreakdown\(order\)/g) || []).length, 2);
     assert.doesNotMatch(page, /order\.subtotal\s*\+\s*order\.deliveryFee/);
     assert.doesNotMatch(page, /trackedOrder\.subtotal\s*\+\s*trackedOrder\.deliveryFee/);
+    assert.match(page, /CUSTOMER_PROGRESS_STAGES/);
+    assert.match(page, /customerProgressIndex\(trackingStatus\)/);
+    assert.match(page, /setInterval\(refresh,20000\)/);
+    assert.match(page, /progress-steps\{grid-template-columns:repeat\(6/);
   }
 });

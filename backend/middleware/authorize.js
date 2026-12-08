@@ -14,6 +14,7 @@ function requireAdminUser(req, res, next) {
 function requirePermission(resource) {
   return (req, res, next) => {
     if (!req.user || !["admin", "employee"].includes(req.user.role)) return next(new AppError(403, "Administrator access is required.", "FORBIDDEN"));
+    if (req.user.role === "admin") return next();
     if (!rolePermissions[req.user.accessRole]?.has(resource)) return next(new AppError(403, `Your demo role cannot access ${resource}.`, "FORBIDDEN"));
     next();
   };

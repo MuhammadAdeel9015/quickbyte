@@ -14,3 +14,12 @@ test("new Rider form confirms a password and sends it to the authorized API", ()
   assert.match(appSource, /password: data\.password/);
   assert.doesNotMatch(appSource, /password:\s*data\.confirmPassword/);
 });
+
+test("Rider management loads and updates backend records without localStorage fallback", () => {
+  assert.match(appSource, /apiRequest\("\/admin\/riders", \{ authenticated: true, token: requestToken \}\)/);
+  assert.match(appSource, /method: isNew \? "POST" : "PATCH"/);
+  assert.match(appSource, /body: \{ active: false \}/);
+  assert.match(appSource, /loaded\.riders = \[\]/);
+  assert.match(appSource, /delete savedState\.riders/);
+  assert.match(appSource, /data-action="deactivate-rider"/);
+});

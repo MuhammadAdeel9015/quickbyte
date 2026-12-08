@@ -9,6 +9,18 @@
     "Pending", "Confirmed", "Assigned", "Accepted", "Picked Up",
     "On the Way", "Delivered", "Rejected", "Cancelled"
   ];
+  const CUSTOMER_PROGRESS_STAGES = [
+    "Pending", "Confirmed", "Preparing / Cooking", "Ready", "Out for Delivery", "Delivered"
+  ];
+  const CUSTOMER_PROGRESS_INDEX = Object.freeze({
+    Pending: 0,
+    Confirmed: 2,
+    Assigned: 2,
+    Accepted: 2,
+    "Picked Up": 4,
+    "On the Way": 4,
+    Delivered: 5
+  });
   const CUSTOMER_PHONE_PATTERN = String.raw`\+?[0-9\s\(\)\-]{7,20}`;
   const currencyFormatter = new Intl.NumberFormat("en-PK", {
     style: "currency",
@@ -111,6 +123,17 @@
     };
   }
 
+  function customerProgressIndex(status) {
+    return CUSTOMER_PROGRESS_INDEX[status] ?? -1;
+  }
+
+  function customerStatusLabel(status) {
+    if (status === "Confirmed") return "Preparing / Cooking";
+    if (status === "Assigned" || status === "Accepted") return "Preparing / Cooking";
+    if (status === "Picked Up" || status === "On the Way") return "Out for Delivery";
+    return status;
+  }
+
   function createCustomerApi({ baseUrl, fetchImpl = root.fetch } = {}) {
     const apiBase = String(baseUrl || "").trim().replace(/\/+$/, "");
 
@@ -180,8 +203,11 @@
 
   const api = {
     CUSTOMER_ORDER_STATUSES,
+    CUSTOMER_PROGRESS_STAGES,
     CUSTOMER_PHONE_PATTERN,
     canCheckoutCart,
+    customerProgressIndex,
+    customerStatusLabel,
     createCustomerApi,
     estimateCartTotals: deliveryFeeHelpers.estimateCartTotals,
     formatCurrency,

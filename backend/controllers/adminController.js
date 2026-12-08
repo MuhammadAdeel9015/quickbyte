@@ -180,7 +180,16 @@ function adminController({ repository, orderService, reportService, notification
       if (!order) throw new AppError(404, "Order not found.", "ORDER_NOT_FOUND");
       res.json({ data: order });
     },
-    assignOrder: async (req, res) => res.json({ data: await orderService.assign(req.params.id, req.body.riderId, req.user.id) }),
+    assignOrder: async (req, res) => {
+      const order = await orderService.assign(req.params.id, req.body.riderId, req.user.id);
+      await notificationService.createForRecipient(
+        "Delivery assigned",
+        `Order ${order.id} has been assigned to you.`,
+        req.user.id,
+        order.riderId
+      );
+      res.json({ data: order });
+    },
     updateOrderStatus: async (req, res) => res.json({ data: await orderService.adminStatus(req.params.id, req.body.status, req.user.id) }),
     reports: async (req, res) => {
       const period = req.query.period || "day";
