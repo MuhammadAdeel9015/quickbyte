@@ -102,6 +102,66 @@ test("profile fields map to the supplied snake_case columns", async () => {
   assert.equal(client.queries[0].values.job_title, "Manager");
 });
 
+test("Rider create, list, update, and delete use Supabase profiles", async () => {
+  let profile = null;
+  const client = mockClient((query) => {
+    if (query.table !== "profiles") return { data: null, error: null };
+    if (query.operation === "insert") {
+      profile = { ...query.values };
+      return { data: profile, error: null };
+    }
+    if (query.operation === "select") {
+      return { data: query.filters.length ? profile : profile ? [profile] : [], error: null };
+    }
+    if (query.operation === "update") {
+      profile = { ...profile, ...query.values };
+      return { data: profile, error: null };
+    }
+    if (query.operation === "delete") {
+      const deleted = profile ? [{ id: profile.id }] : [];
+      profile = null;
+      return { data: deleted, error: null };
+    }
+    return { data: null, error: null };
+  });
+  const repository = new SupabaseRepository(client);
+  const rider = {
+    id: "rider-persisted",
+    role: "rider",
+    name: "Persisted Rider",
+    email: "persisted.rider@quickbite.test",
+    phone: "+923001234599",
+    vehicle: "E-bike",
+    availability: "Available",
+    active: true,
+    deliveries: 0,
+    passwordHash: "$2b$10$stored-hash",
+    createdAt: "2026-01-01T00:00:00Z"
+  };
+
+  const created = await repository.createUser(rider);
+  assert.equal(created.passwordHash, rider.passwordHash);
+  assert.equal(client.queries[0].table, "profiles");
+  assert.equal(client.queries[0].values.password_hash, rider.passwordHash);
+
+  const listed = await repository.listUsers((user) => user.role === "rider");
+  assert.deepEqual(listed.map((user) => user.id), [rider.id]);
+
+  const updated = await repository.updateUser(rider.id, { active: false, vehicle: "Car" });
+  assert.equal(updated.active, false);
+  assert.equal(updated.vehicle, "Car");
+
+  assert.equal(await repository.deleteUser(rider.id), true);
+  assert.deepEqual(client.queries.map((query) => [query.table, query.operation]), [
+    ["profiles", "insert"],
+    ["profiles", "select"],
+    ["profiles", "update"],
+    ["profiles", "delete"]
+  ]);
+  assert.deepEqual(client.queries[2].filters, [["id", rider.id]]);
+  assert.deepEqual(client.queries[3].filters, [["id", rider.id]]);
+});
+
 test("Admin usernames are looked up case-insensitively", async () => {
   const row = { id: "admin-1", role: "admin", username: "quickbite.admin", email: null, active: true };
   const client = mockClient(() => ({ data: row, error: null }));

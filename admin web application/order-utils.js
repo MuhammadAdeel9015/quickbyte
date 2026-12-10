@@ -101,8 +101,9 @@
     if (!rider || typeof rider.id !== "string") {
       throw new Error("The QuickBite API returned an invalid rider.");
     }
+    const { password, passwordHash, password_hash, ...safeRider } = rider;
     return {
-      ...rider,
+      ...safeRider,
       status: rider.status || (rider.active ? "Active" : "Inactive"),
       availability: rider.availability || "Off duty"
     };

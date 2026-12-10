@@ -29,13 +29,7 @@
       { id: "CUS-1038", name: "Mia Robinson", email: "mia.robinson@email.test", phone: "+1 (415) 555-0126", joined: "2025-02-26", orders: 4, spend: 96.4, status: "Inactive" },
       { id: "CUS-1037", name: "Ethan Patel", email: "ethan.p@email.test", phone: "+1 (415) 555-0168", joined: "2025-02-22", orders: 15, spend: 374.75, status: "Active" }
     ],
-    riders: [
-      { id: "RID-208", name: "Daniel Brooks", email: "daniel.b@email.test", phone: "+1 (415) 555-0141", vehicle: "E-bike", availability: "Available", status: "Active", deliveries: 186, rating: 4.9 },
-      { id: "RID-207", name: "Sofia Garcia", email: "sofia.g@email.test", phone: "+1 (415) 555-0176", vehicle: "Scooter", availability: "On delivery", status: "Active", deliveries: 152, rating: 4.8 },
-      { id: "RID-206", name: "Marcus Lee", email: "marcus.lee@email.test", phone: "+1 (415) 555-0118", vehicle: "Bicycle", availability: "Available", status: "Active", deliveries: 128, rating: 4.9 },
-      { id: "RID-205", name: "Priya Shah", email: "priya.s@email.test", phone: "+1 (415) 555-0159", vehicle: "E-bike", availability: "Off duty", status: "Active", deliveries: 97, rating: 4.7 },
-      { id: "RID-204", name: "James Wilson", email: "james.w@email.test", phone: "+1 (415) 555-0122", vehicle: "Scooter", availability: "Available", status: "Inactive", deliveries: 74, rating: 4.6 }
-    ],
+    riders: [],
     employees: [
       { id: "EMP-031", name: "Maya Johnson", email: "maya.j@email.test", phone: "+1 (415) 555-0160", role: "Kitchen lead", accessRole: "Staff", shift: "Morning", status: "Active", joined: "2024-06-12" },
       { id: "EMP-030", name: "Leo Martinez", email: "leo.m@email.test", phone: "+1 (415) 555-0135", role: "Chef", accessRole: "Staff", shift: "Evening", status: "Active", joined: "2024-08-03" },
@@ -78,7 +72,6 @@
   const shortDate = (value) => value === "Today" ? "Today" : value;
 
   let state = loadState();
-  syncAllRiderAvailability();
   let activePage = "dashboard";
   let orderStatusFilter = "All statuses";
   let inventoryFilter = "All categories";
@@ -506,10 +499,11 @@
     if (!records.length) return emptyState("No riders found", ridersLoadError ? "Rider data is unavailable until the API can be reached." : "Try another search or add a rider.");
     return `<div class="table-wrap"><table><thead><tr><th>Rider</th><th>Vehicle</th><th>Availability</th><th>Deliveries</th><th>Assigned today</th><th>Status</th><th></th></tr></thead><tbody>${records.map((item, index) => {
       const assigned = state.orders.filter((order) => order.riderId === item.id && activeOrder(order) && order.date === dateString()).length;
-      const deactivateAction = item.status === "Active"
-        ? `<button class="row-action delete" title="Deactivate rider" data-action="deactivate-rider" data-id="${escapeHtml(item.id)}">×</button>`
-        : "";
-      return `<tr><td><div class="person-cell"><span class="mini-avatar ${avatarTone(index)}">${escapeHtml(initials(item.name))}</span><div><span class="cell-primary">${escapeHtml(item.name)}</span><span class="cell-secondary">${escapeHtml(item.id)} · ${escapeHtml(item.phone)}</span></div></div></td><td>${escapeHtml(item.vehicle || "—")}</td><td>${statusBadge(item.availability)}</td><td>${Number(item.deliveries || 0)}</td><td><button class="view-link" data-action="rider-orders" data-id="${escapeHtml(item.id)}">${assigned} active</button></td><td>${statusBadge(item.status)}</td><td><div class="row-actions"><button class="row-action" title="Edit rider" data-action="edit" data-type="riders" data-id="${escapeHtml(item.id)}">✎</button>${deactivateAction}</div></td></tr>`;
+      const activeAction = item.status === "Active"
+        ? `<button class="row-action delete" title="Deactivate rider" aria-label="Deactivate ${escapeHtml(item.name)}" data-action="deactivate-rider" data-id="${escapeHtml(item.id)}">×</button>`
+        : `<button class="row-action" title="Activate rider" aria-label="Activate ${escapeHtml(item.name)}" data-action="activate-rider" data-id="${escapeHtml(item.id)}">✓</button>`;
+      const deleteAction = `<button class="row-action delete" title="Delete rider" aria-label="Delete ${escapeHtml(item.name)}" data-action="delete-rider" data-id="${escapeHtml(item.id)}">×</button>`;
+      return `<tr><td><div class="person-cell"><span class="mini-avatar ${avatarTone(index)}">${escapeHtml(initials(item.name))}</span><div><span class="cell-primary">${escapeHtml(item.name)}</span><span class="cell-secondary">${escapeHtml(item.id)} · ${escapeHtml(item.phone)}</span></div></div></td><td>${escapeHtml(item.vehicle || "—")}</td><td>${statusBadge(item.availability)}</td><td>${Number(item.deliveries || 0)}</td><td><button class="view-link" data-action="rider-orders" data-id="${escapeHtml(item.id)}">${assigned} active</button></td><td>${statusBadge(item.status)}</td><td><div class="row-actions"><button class="row-action" title="Edit rider" data-action="edit" data-type="riders" data-id="${escapeHtml(item.id)}">✎</button>${activeAction}${deleteAction}</div></td></tr>`;
     }).join("")}</tbody></table></div><div class="table-footer"><span>${records.length} riders</span><span>Tap active deliveries to see assigned orders</span></div>`;
   }
 
@@ -777,11 +771,13 @@
     if (action === "add") openForm(type);
     else if (action === "edit") openForm(type, id);
     else if (action === "view") showRecord(type, id);
-    else if (action === "delete") deleteRecord(type, id);
+    else if (action === "delete") type === "riders" ? deleteRider(id) : deleteRecord(type, id);
     else if (action === "order-detail") showOrder(id);
     else if (action === "refresh-orders") refreshOrders(true);
     else if (action === "refresh-riders") refreshRiders(true);
     else if (action === "deactivate-rider") deactivateRider(id);
+    else if (action === "activate-rider") activateRider(id);
+    else if (action === "delete-rider") deleteRider(id);
     else if (action === "rider-orders") showRiderOrders(id);
     else if (action === "toggle-menu") toggleMenuItem(id);
     else if (action === "stock-change") changeStock(id, Number(button.dataset.delta));
@@ -1145,21 +1141,50 @@
     toast("Record deleted.");
   }
 
-  async function deactivateRider(id) {
+  async function setRiderActive(id, active) {
     const rider = state.riders.find((item) => item.id === id);
-    if (!rider || !window.confirm(`Deactivate ${rider.name}? They will no longer be able to sign in or receive orders.`)) return;
+    if (!rider) return;
+    const action = active ? "activate" : "deactivate";
+    const confirmation = active
+      ? `Activate ${rider.name}? They will be able to sign in and receive orders.`
+      : `Deactivate ${rider.name}? They will no longer be able to sign in or receive orders.`;
+    if (!window.confirm(confirmation)) return;
     try {
       const updated = await apiRequest(`/admin/riders/${encodeURIComponent(id)}`, {
         method: "PATCH",
         authenticated: true,
-        body: { active: false }
+        body: { active }
       });
       const savedRider = QuickBiteAdminOrders.mapRider(updated);
       state.riders = state.riders.map((item) => item.id === id ? savedRider : item);
       renderPage();
-      toast("Rider account deactivated.");
+      toast(`Rider account ${action}d.`);
     } catch (error) {
-      toast(error.message || "Unable to deactivate the Rider account.", true);
+      toast(error.message || `Unable to ${action} the Rider account.`, true);
+    }
+  }
+
+  function deactivateRider(id) {
+    return setRiderActive(id, false);
+  }
+
+  function activateRider(id) {
+    return setRiderActive(id, true);
+  }
+
+  async function deleteRider(id) {
+    const rider = state.riders.find((item) => item.id === id);
+    if (!rider || !window.confirm(`Permanently delete ${rider.name}? This removes the Rider account.`)) return;
+    try {
+      await apiRequest(`/admin/riders/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        authenticated: true
+      });
+      state.riders = state.riders.filter((item) => item.id !== id);
+      renderPage();
+      toast("Rider account deleted.");
+    } catch (error) {
+      toast(error.message || "Unable to delete the Rider account.", true);
     }
   }
 
@@ -1263,19 +1288,6 @@
         button.removeAttribute("aria-busy");
       }
     }
-  }
-
-  function refreshRiderAvailability(riderId) {
-    if (!riderId) return;
-    const rider = state.riders.find((item) => item.id === riderId);
-    if (!rider) return;
-    const hasActiveAssignment = state.orders.some((order) => activeOrder(order) && order.riderId === riderId);
-    if (hasActiveAssignment) rider.availability = "On delivery";
-    else if (rider.availability === "On delivery") rider.availability = "Available";
-  }
-
-  function syncAllRiderAvailability() {
-    state.riders.forEach((rider) => refreshRiderAvailability(rider.id));
   }
 
   function showRiderOrders(id) {
