@@ -126,7 +126,7 @@ Customer feedback is scoped to the authenticated customer and can only be create
 
 ## Order workflow and safeguards
 
-The workflow is `Pending → Confirmed → Assigned → Accepted → Picked Up → On the Way → Delivered`. Customers may cancel only Pending or Confirmed orders. Admins confirm Pending orders, assign only Confirmed orders, and may cancel permitted non-terminal orders. Assigned riders alone can accept/reject and advance their delivery. Rejected and Cancelled are terminal outcomes. Active delivery prevents assignment of the same rider to another order; unavailable/off-duty riders cannot be assigned. Rider availability returns to Available on delivery, rejection, or admin cancellation. Customer order routes enforce ownership; rider actions enforce assignment ownership.
+The workflow is `Pending → Confirmed → Ready → Assigned → Accepted → Picked Up → On the Way → Delivered`; Admins may also assign a Confirmed order directly to preserve the existing workflow. Customers may cancel only Pending or Confirmed orders. Admins confirm Pending orders, may mark Confirmed orders Ready, assign Confirmed or Ready orders, and may cancel permitted non-terminal orders. Assigned riders alone can accept/reject and advance their delivery. Rejected and Cancelled are terminal outcomes. Active delivery prevents assignment of the same rider to another order; unavailable/off-duty riders cannot be assigned. Rider availability returns to Available on delivery, rejection, or admin cancellation. Customer order routes enforce ownership; rider actions enforce assignment ownership.
 
 Order tracking uses REST polling. Socket.IO was not needed for this phase.
 

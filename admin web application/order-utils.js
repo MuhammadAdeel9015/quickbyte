@@ -6,7 +6,7 @@
   if (!feeReporting) throw new Error("The delivery-fee reporting helper must be loaded first.");
 
   const ORDER_STATUSES = [
-    "Pending", "Confirmed", "Assigned", "Accepted", "Picked Up",
+    "Pending", "Confirmed", "Ready", "Assigned", "Accepted", "Picked Up",
     "On the Way", "Delivered", "Rejected", "Cancelled"
   ];
   const currencyFormatter = new Intl.NumberFormat("en-PK", {
@@ -33,7 +33,8 @@
   function adminStatusOptions(status) {
     const transitions = {
       Pending: ["Pending", "Confirmed", "Cancelled"],
-      Confirmed: ["Confirmed", "Cancelled"],
+      Confirmed: ["Confirmed", "Ready", "Cancelled"],
+      Ready: ["Ready", "Cancelled"],
       Assigned: ["Assigned", "Cancelled", "Rejected"]
     };
     return transitions[status] || [status];

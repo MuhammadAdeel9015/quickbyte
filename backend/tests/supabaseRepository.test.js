@@ -348,6 +348,65 @@ test("atomic order update RPC includes expected status and only the new history 
   });
 });
 
+test("atomic order update persists Ready with its status-history entry", async () => {
+  const orderRow = {
+    id: "order-ready",
+    customer_id: "customer-1",
+    customer_name: "Customer",
+    customer_phone: "",
+    delivery_address: "1 Main Street",
+    subtotal: "2.00",
+    delivery_fee: "0.00",
+    total: "2.00",
+    status: "Confirmed",
+    rider_id: null,
+    payment_method: "Cash",
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:01:00Z"
+  };
+  const historyRows = [
+    { status: "Pending", at: orderRow.created_at, by_user_id: "customer-1", order_id: orderRow.id },
+    { status: "Confirmed", at: orderRow.updated_at, by_user_id: "admin-1", order_id: orderRow.id }
+  ];
+  const client = mockClient((query) => {
+    if (query.table === "orders") return { data: { ...orderRow }, error: null };
+    if (query.table === "order_items") return { data: [], error: null };
+    if (query.table === "order_status_history") return { data: [...historyRows], error: null };
+    if (query.table === "rpc:quickbite_update_order_atomic") {
+      orderRow.status = query.values.p_changes.status;
+      orderRow.updated_at = query.values.p_changes.updated_at;
+      for (const entry of query.values.p_status_history) {
+        historyRows.push({ ...entry, order_id: orderRow.id });
+      }
+      return { data: orderRow.id, error: null };
+    }
+    return { data: null, error: null };
+  });
+  const repository = new SupabaseRepository(client);
+  const updated = await repository.updateOrder(orderRow.id, {
+    status: "Ready",
+    riderId: null,
+    updatedAt: "2026-01-01T00:02:00Z",
+    statusHistory: [
+      { status: "Pending", at: orderRow.created_at, by: "customer-1" },
+      { status: "Confirmed", at: orderRow.updated_at, by: "admin-1" },
+      { status: "Ready", at: "2026-01-01T00:02:00Z", by: "admin-1" }
+    ]
+  });
+
+  assert.equal(updated.status, "Ready");
+  assert.deepEqual(updated.statusHistory.map((entry) => entry.status), ["Pending", "Confirmed", "Ready"]);
+  assert.equal(client.rpcCalls[0].args.p_expected_status, "Confirmed");
+  assert.deepEqual(client.rpcCalls[0].args.p_changes, {
+    status: "Ready",
+    rider_id: null,
+    updated_at: "2026-01-01T00:02:00Z"
+  });
+  assert.deepEqual(client.rpcCalls[0].args.p_status_history, [
+    { status: "Ready", at: "2026-01-01T00:02:00Z", by_user_id: "admin-1" }
+  ]);
+});
+
 test("insufficient-stock RPC failures return a safe conflict without exposing database detail", async () => {
   const orderRow = {
     id: "order-3",

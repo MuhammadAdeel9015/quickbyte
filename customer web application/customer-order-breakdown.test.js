@@ -84,15 +84,28 @@ test("customer progress maps only persisted backend statuses to meaningful miles
     "Pending", "Confirmed", "Preparing / Cooking", "Ready", "Out for Delivery", "Delivered"
   ]);
   assert.deepEqual(
-    ["Pending", "Confirmed", "Assigned", "Accepted", "Picked Up", "On the Way", "Delivered"]
+    ["Pending", "Confirmed", "Ready", "Assigned", "Accepted", "Picked Up", "On the Way", "Delivered"]
       .map(customerApi.customerProgressIndex),
-    [0, 2, 2, 2, 4, 4, 5]
+    [0, 2, 3, 3, 3, 4, 4, 5]
   );
   assert.equal(customerApi.customerProgressIndex("Cancelled"), -1);
-  assert.equal(customerApi.customerStatusLabel("Assigned"), "Preparing / Cooking");
+  assert.equal(customerApi.customerStatusLabel("Confirmed"), "Preparing / Cooking");
+  assert.equal(customerApi.customerStatusLabel("Ready"), "Ready");
+  assert.equal(customerApi.customerStatusLabel("Assigned"), "Ready");
   assert.equal(customerApi.customerStatusLabel("On the Way"), "Out for Delivery");
+  assert.ok(customerApi.CUSTOMER_ORDER_STATUSES.includes("Ready"));
   assert.ok(customerApi.CUSTOMER_ORDER_STATUSES.includes("Assigned"));
   assert.ok(!customerApi.CUSTOMER_ORDER_STATUSES.includes("Preparing / Cooking"));
+
+  const readyOrder = customerApi.mapCustomerOrder({
+    id: "QB-READY",
+    status: "Ready",
+    subtotal: 10,
+    deliveryFee: 500,
+    total: 510,
+    items: [{ name: "Garden Bowl", quantity: 1, unitPrice: 10 }]
+  });
+  assert.equal(readyOrder.status, "Ready");
 });
 
 test("both customer pages show backend subtotal, fee, and total in all order views", () => {
@@ -111,5 +124,14 @@ test("both customer pages show backend subtotal, fee, and total in all order vie
     assert.match(page, /customerProgressIndex\(trackingStatus\)/);
     assert.match(page, /setInterval\(refresh,20000\)/);
     assert.match(page, /progress-steps\{grid-template-columns:repeat\(6/);
+  }
+});
+
+test("both customer pages refresh current tracking and reopen an order from history", () => {
+  for (const page of customerPages) {
+    assert.match(page, /customerApi\.getTracking\(trackedId,accessToken\)/);
+    assert.match(page, /setTrackingStatus\(tracking\.status\)/);
+    assert.match(page, /setTrackedOrder\(old=>old\?\.id===trackedId\?\{\.\.\.old,status:tracking\.status\}:old\)/);
+    assert.match(page, /setTrackId\(order\.id\);setTrackedOrder\(order\);setTrackingStatus\(order\.status\);setTrackedId\(order\.id\)/);
   }
 });

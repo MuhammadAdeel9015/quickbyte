@@ -65,7 +65,9 @@ class OrderService {
     const order = await this.repository.getOrder(orderId);
     if (!order) throw new AppError(404, "Order not found.", "ORDER_NOT_FOUND");
     if (order.status === "Assigned" && order.riderId === riderId) return order;
-    if (order.status !== "Confirmed") throw new AppError(409, "Only confirmed orders can be assigned.", "INVALID_ORDER_TRANSITION");
+    if (!["Confirmed", "Ready"].includes(order.status)) {
+      throw new AppError(409, "Only confirmed or ready orders can be assigned.", "INVALID_ORDER_TRANSITION");
+    }
     const rider = await this.repository.getUserById(riderId);
     if (!rider || rider.role !== "rider" || !rider.active || rider.availability !== "Available") {
       throw new AppError(409, "The selected rider is unavailable.", "RIDER_UNAVAILABLE");
@@ -94,8 +96,13 @@ class OrderService {
     const order = await this.repository.getOrder(orderId);
     if (!order) throw new AppError(404, "Order not found.", "ORDER_NOT_FOUND");
     if (order.status === "Confirmed" && status === "Confirmed") return order;
-    const transitions = { Pending: ["Confirmed", "Cancelled"], Confirmed: ["Cancelled"], Assigned: ["Cancelled", "Rejected"] };
-    if (!["Pending", "Confirmed", "Assigned"].includes(order.status) && !TERMINAL.has(order.status)) {
+    const transitions = {
+      Pending: ["Confirmed", "Cancelled"],
+      Confirmed: ["Ready", "Cancelled"],
+      Ready: ["Cancelled"],
+      Assigned: ["Cancelled", "Rejected"]
+    };
+    if (!["Pending", "Confirmed", "Ready", "Assigned"].includes(order.status) && !TERMINAL.has(order.status)) {
       throw new AppError(403, "This order status can only be updated by its assigned rider.", "FORBIDDEN");
     }
     if (TERMINAL.has(order.status) || !transitions[order.status]?.includes(status)) {

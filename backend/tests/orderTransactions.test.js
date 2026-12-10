@@ -202,7 +202,7 @@ test("orders reject content edits after confirmation and cannot be reassigned to
   }
 });
 
-test("Admin and Rider status transitions stay visible to Customer with complete history", async () => {
+test("Admin and Rider status transitions refresh in Customer tracking and history", async () => {
   const customerToken = await login("customer/login", "olivia.bennett@email.test", "CustomerDemo123");
   const adminToken = await loginAdmin();
   const rider = await api.post("/api/admin/riders").set("Authorization", `Bearer ${adminToken}`).send({
@@ -214,14 +214,45 @@ test("Admin and Rider status transitions stay visible to Customer with complete 
   });
   assert.equal(rider.status, 201);
   const order = await createOrder(customerToken, 1);
-  const statuses = ["Confirmed", "Assigned", "Accepted", "Picked Up", "On the Way", "Delivered"];
+  const expectedHistory = ["Pending"];
+  const assertCustomerOrderStatus = async (expectedStatus) => {
+    const [orders, detail, tracking] = await Promise.all([
+      api.get("/api/customers/orders").set("Authorization", `Bearer ${customerToken}`),
+      api.get(`/api/customers/orders/${order.id}`).set("Authorization", `Bearer ${customerToken}`),
+      api.get(`/api/customers/orders/${order.id}/tracking`).set("Authorization", `Bearer ${customerToken}`)
+    ]);
+
+    assert.equal(orders.status, 200);
+    assert.equal(detail.status, 200);
+    assert.equal(tracking.status, 200);
+    assert.equal(orders.body.data[0].status, expectedStatus);
+    assert.equal(detail.body.data.status, expectedStatus);
+    assert.equal(tracking.body.data.status, expectedStatus);
+    assert.deepEqual(orders.body.data[0].statusHistory.map((entry) => entry.status), expectedHistory);
+    assert.deepEqual(detail.body.data.statusHistory.map((entry) => entry.status), expectedHistory);
+    assert.deepEqual(tracking.body.data.statusHistory.map((entry) => entry.status), expectedHistory);
+  };
 
   const confirmed = await api.patch(`/api/admin/orders/${order.id}/status`)
     .set("Authorization", `Bearer ${adminToken}`).send({ status: "Confirmed" });
+  assert.equal(confirmed.status, 200);
   assert.equal(confirmed.body.data.status, "Confirmed");
+  expectedHistory.push("Confirmed");
+  await assertCustomerOrderStatus("Confirmed");
+
+  const ready = await api.patch(`/api/admin/orders/${order.id}/status`)
+    .set("Authorization", `Bearer ${adminToken}`).send({ status: "Ready" });
+  assert.equal(ready.status, 200);
+  assert.equal(ready.body.data.status, "Ready");
+  expectedHistory.push("Ready");
+  await assertCustomerOrderStatus("Ready");
+
   const assigned = await api.post(`/api/admin/orders/${order.id}/assign`)
     .set("Authorization", `Bearer ${adminToken}`).send({ riderId: rider.body.data.id });
+  assert.equal(assigned.status, 200);
   assert.equal(assigned.body.data.status, "Assigned");
+  expectedHistory.push("Assigned");
+  await assertCustomerOrderStatus("Assigned");
 
   const riderLogin = await api.post("/api/auth/rider/login").send({
     email: "order.flow.rider@quickbite.test",
@@ -232,27 +263,29 @@ test("Admin and Rider status transitions stay visible to Customer with complete 
     .set("Authorization", `Bearer ${riderToken}`);
   assert.equal(riderNotifications.body.data[0].title, "Delivery assigned");
   assert.match(riderNotifications.body.data[0].message, new RegExp(order.id));
-  assert.equal((await api.post(`/api/rider/orders/${order.id}/accept`)
-    .set("Authorization", `Bearer ${riderToken}`)).body.data.status, "Accepted");
+  const accepted = await api.post(`/api/rider/orders/${order.id}/accept`)
+    .set("Authorization", `Bearer ${riderToken}`);
+  assert.equal(accepted.status, 200);
+  assert.equal(accepted.body.data.status, "Accepted");
+  expectedHistory.push("Accepted");
+  await assertCustomerOrderStatus("Accepted");
 
-  for (const status of statuses.slice(3)) {
+  for (const status of ["Picked Up", "On the Way", "Delivered"]) {
     const updated = await api.patch(`/api/rider/orders/${order.id}/status`)
       .set("Authorization", `Bearer ${riderToken}`).send({ status });
     assert.equal(updated.status, 200);
     assert.equal(updated.body.data.status, status);
+    expectedHistory.push(status);
+    await assertCustomerOrderStatus(status);
   }
 
   const customerOrders = await api.get("/api/customers/orders").set("Authorization", `Bearer ${customerToken}`);
   assert.equal(customerOrders.body.data[0].status, "Delivered");
-  assert.deepEqual(customerOrders.body.data[0].statusHistory.map((entry) => entry.status), [
-    "Pending", ...statuses
-  ]);
+  assert.deepEqual(customerOrders.body.data[0].statusHistory.map((entry) => entry.status), expectedHistory);
   const tracking = await api.get(`/api/customers/orders/${order.id}/tracking`)
     .set("Authorization", `Bearer ${customerToken}`);
   assert.equal(tracking.body.data.status, "Delivered");
-  assert.deepEqual(tracking.body.data.statusHistory.map((entry) => entry.status), [
-    "Pending", ...statuses
-  ]);
+  assert.deepEqual(tracking.body.data.statusHistory.map((entry) => entry.status), expectedHistory);
   const adminOrders = await api.get("/api/admin/orders").set("Authorization", `Bearer ${adminToken}`);
   assert.equal(adminOrders.body.data.find((item) => item.id === order.id).status, "Delivered");
 });

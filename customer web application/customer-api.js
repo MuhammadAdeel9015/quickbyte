@@ -6,7 +6,7 @@
   if (!deliveryFeeHelpers) throw new Error("The delivery-fee helper must be loaded before the Customer API.");
 
   const CUSTOMER_ORDER_STATUSES = [
-    "Pending", "Confirmed", "Assigned", "Accepted", "Picked Up",
+    "Pending", "Confirmed", "Ready", "Assigned", "Accepted", "Picked Up",
     "On the Way", "Delivered", "Rejected", "Cancelled"
   ];
   const CUSTOMER_PROGRESS_STAGES = [
@@ -15,8 +15,9 @@
   const CUSTOMER_PROGRESS_INDEX = Object.freeze({
     Pending: 0,
     Confirmed: 2,
-    Assigned: 2,
-    Accepted: 2,
+    Ready: 3,
+    Assigned: 3,
+    Accepted: 3,
     "Picked Up": 4,
     "On the Way": 4,
     Delivered: 5
@@ -129,7 +130,7 @@
 
   function customerStatusLabel(status) {
     if (status === "Confirmed") return "Preparing / Cooking";
-    if (status === "Assigned" || status === "Accepted") return "Preparing / Cooking";
+    if (status === "Ready" || status === "Assigned" || status === "Accepted") return "Ready";
     if (status === "Picked Up" || status === "On the Way") return "Out for Delivery";
     return status;
   }

@@ -1178,7 +1178,7 @@
     if (!order) return;
     let riders = [];
     let riderLoadError = "";
-    const canAssign = order.status === "Confirmed" &&
+    const canAssign = ["Confirmed", "Ready"].includes(order.status) &&
       (currentAdmin?.role === "admin" || ["Super Admin", "Manager"].includes(currentAdmin?.accessRole));
     if (canAssign) {
       try {
@@ -1196,13 +1196,13 @@
     const statusControl = statusOptions.length > 1
       ? `<select id="orderStatus">${statusOptions.map((status) => `<option ${status === order.status ? "selected" : ""}>${escapeHtml(status)}</option>`).join("")}</select>`
       : `<select id="orderStatus" disabled><option>${escapeHtml(order.status)}</option></select>`;
-    const riderControl = order.status === "Confirmed"
+    const riderControl = ["Confirmed", "Ready"].includes(order.status)
       ? canAssign
         ? riderLoadError
           ? `<p class="field-error">Rider list unavailable: ${escapeHtml(riderLoadError)}</p>`
           : `<select id="orderRider"><option value="">Do not assign a rider</option>${riderOptions}</select><small>Only an available rider can be assigned.</small>`
         : `<p class="cell-secondary">Your role can confirm orders but cannot assign riders.</p>`
-      : `<p class="cell-secondary">${order.riderId ? `Assigned rider ID: ${escapeHtml(order.riderId)}` : "Riders can be assigned after confirmation."}</p>`;
+      : `<p class="cell-secondary">${order.riderId ? `Assigned rider ID: ${escapeHtml(order.riderId)}` : "Riders can be assigned after confirmation or when ready."}</p>`;
     $("#modalRoot").innerHTML = `<div class="modal-backdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div class="modal-head"><div><h2 id="modalTitle">Order ${escapeHtml(order.id)}</h2><p>${escapeHtml(order.date)} · ${escapeHtml(order.time)}</p></div><button class="modal-close" data-modal-close aria-label="Close">×</button></div><div class="modal-body"><div class="detail-grid"><div class="detail-item"><span>Customer</span><b>${escapeHtml(order.customer)}</b></div><div class="detail-item"><span>Phone</span><b>${escapeHtml(order.customerPhone || "—")}</b></div><div class="detail-item"><span>Payment</span><b>${escapeHtml(order.payment)}</b></div><div class="detail-item"><span>Order status</span><b>${statusBadge(order.status)}</b></div><div class="detail-item"><span>Food subtotal</span><b>${money(order.subtotal)}</b></div><div class="detail-item"><span>Delivery fee</span><b>${money(order.deliveryFee)}</b></div><div class="detail-item"><span>Grand total</span><b>${money(order.total)}</b></div><div class="detail-item"><span>Delivery address</span><b>${escapeHtml(order.deliveryAddress || "—")}</b></div></div><div class="detail-section"><h3>Items</h3>${order.items.map((item) => `<div class="detail-line"><span>${item.quantity} × ${escapeHtml(item.name)}</span><b>${money(item.lineTotal || item.quantity * item.price)}</b></div>`).join("")}<div class="detail-line"><span>Food subtotal</span><b>${money(order.subtotal)}</b></div><div class="detail-line"><span>Delivery fee</span><b>${money(order.deliveryFee)}</b></div><div class="detail-line"><b>Grand total</b><b>${money(order.total)}</b></div></div><div class="form-grid"><div class="form-field"><label for="orderStatus">Update order status</label>${statusControl}</div><div class="form-field"><label for="orderRider">Assign a rider</label>${riderControl}</div></div><p id="orderError" class="field-error"></p></div><div class="modal-foot"><button class="button button-secondary button-small" data-modal-close>Close</button><button class="button button-primary button-small" id="saveOrder" data-id="${escapeHtml(order.id)}">Save order</button></div></section></div>`;
   }
 
@@ -1222,8 +1222,8 @@
     const saveButton = $("#saveOrder");
     const riderId = $("#orderRider")?.value || "";
     const status = $("#orderStatus").value;
-    if (riderId && riderId !== order.riderId && status !== "Confirmed") {
-      $("#orderError").textContent = "A rider can only be assigned to a confirmed order.";
+    if (riderId && riderId !== order.riderId && !["Confirmed", "Ready"].includes(status)) {
+      $("#orderError").textContent = "A rider can only be assigned to a confirmed or ready order.";
       return;
     }
     saveButton.disabled = true;
@@ -1346,7 +1346,7 @@
       "Off duty": "badge-neutral", Inactive: "badge-neutral", "On leave": "badge-amber",
       New: "badge-new", Pending: "badge-pending", Confirmed: "badge-confirmed",
       Assigned: "badge-assigned", Accepted: "badge-accepted", "Picked Up": "badge-picked-up",
-      "On the Way": "badge-on-the-way", Preparing: "badge-preparing", Delivered: "badge-delivered",
+      "On the Way": "badge-on-the-way", Ready: "badge-green", Preparing: "badge-preparing", Delivered: "badge-delivered",
       Rejected: "badge-cancelled",
       Cancelled: "badge-cancelled", "Out of stock": "badge-out-of-stock", "Low stock": "badge-low",
       "In stock": "badge-green", Unavailable: "badge-neutral", "Paid": "badge-paid", "Refunded": "badge-neutral"
